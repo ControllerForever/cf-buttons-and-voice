@@ -1,0 +1,928 @@
+"""CF Buttons and Voice (was CF Back Buttons): turns controller back buttons into keys WoW doesn't use
+(F13 - F24), so Controller Forever's back button setup can take them.
+
+Run it, press Add Back Button, press the back button, pick a key. Keep it
+open while you play (minimised is fine). In WoW: Controller Forever >
+Back Buttons > set up L4 / R4..., press the back button: it comes in as
+the key.
+
+  python cf_backbuttons.py          the window
+  python cf_backbuttons.py --list   lists controllers and their buttons, sends nothing
+  python cf_backbuttons.py --rawscan 15 out.txt   raw HID scan: press back buttons, see which bits change
+"""
+import os
+import queue
+import sys
+import threading
+import time
+
+# read the controller while WoW has focus, not only this window
+os.environ["SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"] = "1"
+os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
+
+import cf_backbuttons_core as core
+
+APP_NAME = "CF Buttons and Voice"
+VERSION = "3.6"
+
+
+class Pads(threading.Thread):
+    """Reads every controller (SDL, through pygame) on its own thread.
+    Messages to the window go in self.out."""
+
+    def __init__(self, config, send):
+        super().__init__(daemon=True)
+        self.mapper = core.Mapper(config, send)
+        self.send = send
+        self.voice = None  # set by the window (cf_voice.Voice)
+        self.pending_send = None  # a line waiting its grace period before Enter
+        self.talking = None  # (guid, button, entry) of the talk button held
+        self.cancel_until = 0
+        self.keys_held = set()  # (F keys held, for F-key talk buttons)
+        self.out = queue.Queue()
+        self.devices = {}  # instance id -> {"guid", "name", "by_index", "joy"}
+        self.learning = False
+        self.stopping = False
+        self.lock = threading.Lock()
+
+    def run(self):
+        import pygame
+        try:
+            pygame.display.init()  # (the event queue needs it; no window is made)
+            pygame.joystick.init()
+            try:
+                from pygame._sdl2 import controller as sdl_controller
+                sdl_controller.init()
+            except Exception:
+                sdl_controller = None
+        except Exception as err:
+            self.out.put(("error", "Couldn't read controllers: %s" % err))
+            return
+        while not self.stopping:
+            event = pygame.event.wait(50)
+            # (10-20: F keys - a paddle iCUE sends as a key - as talk buttons,
+            # read at most 20 times a second)
+            try:
+                self.poll_keys()
+            except Exception as err:
+                self.out.put(("error", "keys: %s" % err))
+            if event.type == pygame.NOEVENT:
+                continue
+            try:
+                self.handle(pygame, sdl_controller, event)
+            except Exception as err:  # one bad event never stops the app
+                self.out.put(("error", str(err)))
+        with self.lock:
+            self.mapper.release_all()
+        pygame.quit()
+
+    def poll_keys(self):
+        """F1 - F24 held now (Windows, read only): learning a talk button, or
+        one of the F keys that are talk buttons going down / up."""
+        if sys.platform != "win32":
+            return
+        import ctypes
+        watch = list(core.F_KEYS) if self.learning == "talk" else core.keyboard_talk_keys(self.mapper.config)
+        if not watch and not self.keys_held:
+            return
+        user32 = ctypes.windll.user32
+        now = set(vk for vk in watch if user32.GetAsyncKeyState(vk) & 0x8000)
+        downs, ups = core.key_changes(self.keys_held, now)
+        self.keys_held = now
+        for vk in downs:
+            if self.learning == "talk":
+                self.learning = False
+                core.note("learned the talk key %s" % core.F_KEYS[vk])
+                self.out.put(("learned", core.KEYBOARD, "Keyboard", vk, "key", core.F_KEYS[vk], "talk", "none"))
+                return
+            talk = core.is_talk(self.mapper.config, core.KEYBOARD, vk) if self.voice is not None else None
+            if talk:
+                self.talking = (core.KEYBOARD, vk, talk)
+                self.talk(self.mapper.config, True, talk.get("channel", "default"))
+        for vk in ups:
+            if self.talking and self.talking[0] == core.KEYBOARD and self.talking[1] == vk:
+                talk = self.talking[2]
+                self.talking = None
+                self.talk(self.mapper.config, False, talk.get("channel", "default"))
+
+    def handle(self, pygame, sdl_controller, event):
+        if event.type == pygame.JOYDEVICEADDED:
+            joy = pygame.joystick.Joystick(event.device_index)
+            by_index, axes = {}, {}
+            if sdl_controller is not None:
+                try:
+                    if sdl_controller.is_controller(event.device_index):
+                        mapping = sdl_controller.Controller(event.device_index).get_mapping()
+                        by_index = core.parse_mapping(mapping)
+                        axes = core.parse_axes(mapping)
+                except Exception:
+                    by_index, axes = {}, {}
+            self.devices[joy.get_instance_id()] = {"guid": joy.get_guid(), "name": joy.get_name(),
+                                                   "by_index": by_index, "joy": joy, "axes": axes,
+                                                   "buttons": joy.get_numbuttons(), "lt": False, "rt": False}
+            self.out.put(("devices", self.device_list()))
+        elif event.type == pygame.JOYDEVICEREMOVED:
+            dev = self.devices.pop(event.instance_id, None)
+            if dev:
+                with self.lock:
+                    # (another one of the same kind may still be in)
+                    if not any(d["guid"] == dev["guid"] for d in self.devices.values()):
+                        self.mapper.release_device(dev["guid"])
+            self.out.put(("devices", self.device_list()))
+        elif event.type == pygame.JOYAXISMOTION:
+            dev = self.devices.get(event.instance_id)
+            if not dev:
+                return
+            axes = dev.get("axes", {})
+            # (a trigger's axis sits at -1 released, +1 pressed)
+            for name, flag in (("lefttrigger", "lt"), ("righttrigger", "rt")):
+                if event.axis == axes.get(name):
+                    dev[flag] = event.value > 0
+        elif event.type == pygame.JOYHATMOTION:
+            dev = self.devices.get(event.instance_id)
+            if not dev or event.hat != 0:
+                return
+            new = core.hat_code(*event.value)
+            old = dev.get("hat", 0)
+            if old and old != new:
+                self.press(dev, core.hat_button(old), False)
+            if new and new != old:
+                self.press(dev, core.hat_button(new), True)
+            dev["hat"] = new
+        elif event.type in (pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP):
+            dev = self.devices.get(event.instance_id)
+            if not dev:
+                return
+            self.press(dev, event.button, event.type == pygame.JOYBUTTONDOWN)
+
+    def press(self, dev, button, down):
+        """One button (or D-pad direction) going down or up."""
+        if True:
+            mods = core.mods_code(dev.get("lt"), dev.get("rt"))
+            if down and self.learning:
+                target, self.learning = self.learning, False
+                kind, label = core.classify(button, dev["by_index"])
+                self.out.put(("learned", dev["guid"], dev["name"], button, kind, label, target, mods))
+                return
+            config = self.mapper.config
+            # (a talk button held: its release ends the talk whatever the triggers do meanwhile)
+            talk = None
+            if self.voice is not None:
+                if down:
+                    talk = core.is_talk(config, dev["guid"], button, mods)
+                    if talk:
+                        self.talking = (dev["guid"], button, talk)
+                elif self.talking and self.talking[0] == dev["guid"] and self.talking[1] == button:
+                    talk = self.talking[2]
+                    self.talking = None
+            if talk:
+                self.talk(config, down, talk.get("channel", "default"))
+                return
+            with self.lock:
+                key = self.mapper.button(dev["guid"], button, down)
+            if down:
+                kind, label = core.classify(button, dev["by_index"])
+                self.out.put(("press", dev["name"], label, key))
+
+    def talk(self, config, down, channel="default"):
+        """Hold: chat opens (Enter) and the mic listens. Let go: the words
+        go in (with the button's channel, or the one said first), and are
+        sent if chosen; nothing heard, or "cancel", closes chat."""
+        import cf_voice
+        open_chat = config.get("talk_open_chat", True)
+        if down:
+            # (a tap while a line waits to be sent: the line is thrown away)
+            pending = self.pending_send
+            if pending is not None:
+                self.pending_send = None
+                try:
+                    pending.cancel()
+                except Exception:
+                    pass
+                self.send("ESCAPE", None)
+                self.out.put(("overlay", "(cancelled)"))
+                self.cancel_until = time.time() + 1.0
+                return
+            started = self.voice.start(config.get("talk_mic"))
+            core.note("talk button down (channel %s): microphone %s, open chat %s"
+                      % (channel, "on" if started else "DID NOT START", open_chat))
+            if started:
+                if open_chat:
+                    self.send("ENTER", None)
+                if config.get("talk_sounds", True):
+                    cf_voice.beep("start")
+                self.out.put(("talk", "Listening... (%s)" % core.CHANNEL_LABEL.get(channel, channel)))
+            return
+
+        if time.time() < getattr(self, "cancel_until", 0):
+            return  # (the release of the cancelling tap)
+
+        def type_text(text):
+            line = core.route_text(text, channel) if text else None
+            core.note("heard %r -> typing %r (send it: %s)" % (text, line, config.get("talk_send", False)))
+            if line:
+                grace = config.get("talk_grace", 2) if config.get("talk_send", False) else 0
+                if grace and grace > 0:
+                    # the words go in now; Enter after the grace, unless a tap cancels
+                    self.send("TYPE", (line, False, False))
+                    self.out.put(("overlay", "%s   (sending in %g s - tap to cancel)" % (line, grace)))
+
+                    def go():
+                        self.pending_send = None
+                        self.send("ENTER", None)
+                        if config.get("talk_close", False):
+                            time.sleep(0.12)
+                            self.send("ESCAPE", None)
+                        if config.get("talk_sounds", True):
+                            cf_voice.beep("done")
+                        self.out.put(("overlay", line))
+
+                    timer = threading.Timer(grace, go)
+                    timer.daemon = True
+                    self.pending_send = timer
+                    timer.start()
+                    return
+                self.send("TYPE", (line, config.get("talk_send", False), config.get("talk_close", False)))
+                if config.get("talk_sounds", True):
+                    cf_voice.beep("done")
+                self.out.put(("overlay", line))
+            else:
+                if open_chat:
+                    self.send("ESCAPE", None)
+                self.out.put(("overlay", "(nothing)" if not text else "(cancelled)"))
+
+        self.voice.stop(type_text)
+
+    def device_list(self):
+        return [(d["name"], d["guid"], d["buttons"]) for d in self.devices.values()]
+
+    def set_config(self, config):
+        with self.lock:
+            self.mapper.release_all()
+            self.mapper.config = config
+
+
+def list_controllers():
+    """--list: what SDL sees, and nothing sent."""
+    import pygame
+    pygame.display.init()
+    pygame.joystick.init()
+    try:
+        from pygame._sdl2 import controller as sdl_controller
+        sdl_controller.init()
+    except Exception:
+        sdl_controller = None
+    pygame.event.pump()
+    count = pygame.joystick.get_count()
+    print("%d controller(s)" % count)
+    for i in range(count):
+        joy = pygame.joystick.Joystick(i)
+        by = {}
+        if sdl_controller is not None and sdl_controller.is_controller(i):
+            by = core.parse_mapping(sdl_controller.Controller(i).get_mapping())
+        extra = [b for b in range(joy.get_numbuttons()) if core.classify(b, by)[0] == "extra"]
+        print("- %s  guid=%s  buttons=%d  own buttons (back button candidates): %s"
+              % (joy.get_name(), joy.get_guid(), joy.get_numbuttons(),
+                 ", ".join(core.classify(b, by)[1] for b in extra) or "none"))
+    pygame.quit()
+
+
+def apply_theme(root, ttk):
+    """12-15: Controller Forever's look - dark panels, gold headings, blue accents."""
+    C = {"bg": "#0f1218", "pan": "#171c25", "pan2": "#1f2633", "line": "#2a3343", "ink": "#e9edf3",
+         "mut": "#9aa6b8", "dim": "#6f7b8e", "gold": "#d9b25a", "blue": "#4aa8ff", "blue2": "#6cbaff",
+         "grn": "#5fd38d", "grn2": "#7be0a3", "red": "#ff6b5b", "red2": "#ff8a7d"}
+    root.configure(bg=C["bg"])
+    for opt, val in (("*Background", C["bg"]), ("*Foreground", C["ink"]), ("*Font", ("Segoe UI", 10)),
+                     ("*TCombobox*Listbox.background", C["pan2"]), ("*TCombobox*Listbox.foreground", C["ink"]),
+                     ("*TCombobox*Listbox.selectBackground", C["blue"]),
+                     ("*TCombobox*Listbox.selectForeground", "#06121f")):
+        root.option_add(opt, val)
+    try:  # dark Windows title bar (Windows 10 20H1+ / 11)
+        import ctypes
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        on = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(on), ctypes.sizeof(on))
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(ctypes.c_int(0x00181210)), 4)
+    except Exception:
+        pass
+    st = ttk.Style(root)
+    st.theme_use("clam")
+    st.configure(".", background=C["bg"], foreground=C["ink"], fieldbackground=C["pan2"], bordercolor=C["line"],
+                 lightcolor=C["pan"], darkcolor=C["pan"], troughcolor=C["pan2"], focuscolor=C["blue"],
+                 font=("Segoe UI", 10))
+    st.configure("TButton", background=C["pan2"], foreground=C["ink"], padding=(12, 5), relief="flat")
+    st.map("TButton", background=[("active", C["line"]), ("pressed", C["line"])])
+    st.configure("Ghost.TButton", background=C["pan2"], foreground=C["ink"], padding=(10, 4), bordercolor=C["pan2"],
+                 lightcolor=C["pan2"], darkcolor=C["pan2"])
+    st.map("Ghost.TButton", background=[("active", C["line"])], lightcolor=[("active", C["line"])], darkcolor=[("active", C["line"])])
+    st.configure("Accent.TButton", background=C["blue"], foreground="#06121f", font=("Segoe UI Semibold", 10))
+    st.map("Accent.TButton", background=[("active", C["blue2"]), ("pressed", C["blue2"])])
+    st.configure("TCheckbutton", background=C["bg"], foreground=C["ink"], indicatorbackground=C["pan2"],
+                 indicatorforeground=C["blue"], padding=(0, 3))
+    st.map("TCheckbutton", background=[("active", C["bg"])], indicatorbackground=[("selected", C["blue"])],
+           indicatorforeground=[("selected", "#06121f")])
+    st.configure("TCombobox", fieldbackground=C["pan2"], background=C["pan2"], foreground=C["ink"],
+                 arrowcolor=C["mut"], padding=(8, 4), selectbackground=C["pan2"], selectforeground=C["ink"],
+                 bordercolor=C["pan2"], lightcolor=C["pan2"], darkcolor=C["pan2"], arrowsize=13)
+    st.map("TCombobox", fieldbackground=[("readonly", C["pan2"])], foreground=[("readonly", C["ink"])],
+           background=[("active", C["line"]), ("readonly", C["pan2"])], arrowcolor=[("active", C["ink"])],
+           bordercolor=[("focus", C["blue"])], lightcolor=[("focus", C["pan2"])], darkcolor=[("focus", C["pan2"])],
+           selectbackground=[("readonly", C["pan2"])], selectforeground=[("readonly", C["ink"])])
+    st.configure("Treeview", background=C["pan"], fieldbackground=C["pan"], foreground=C["ink"], rowheight=24,
+                 borderwidth=0)
+    st.map("Treeview", background=[("selected", C["blue"])], foreground=[("selected", "#06121f")])
+    st.configure("Treeview.Heading", background=C["pan2"], foreground=C["mut"], relief="flat",
+                 font=("Segoe UI Semibold", 9), padding=(6, 5))
+    st.map("Treeview.Heading", background=[("active", C["pan2"])])
+    return C
+
+
+def card(root, C, title, sub):
+    """A CF panel: gold title, grey line under it; returns the frame to fill."""
+    outer = tk_frame(root, C["line"])
+    outer.pack(fill="x", padx=16, pady=6)
+    inner = tk_frame(outer, C["pan"])
+    inner.pack(fill="both", expand=True, padx=1, pady=1)
+    import tkinter as tk
+    tk.Label(inner, text=title, fg=C["gold"], bg=C["pan"], font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=10, pady=(10, 0))
+    tk.Label(inner, text=sub, fg=C["mut"], bg=C["pan"]).pack(anchor="w", padx=10, pady=(0, 4))
+    return inner
+
+
+def tk_frame(parent, bg):
+    import tkinter as tk
+    return tk.Frame(parent, bg=bg)
+
+
+def main_window():
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+
+    # (10-20: the talk log starts with what we are and how we run)
+    try:
+        import ctypes
+        admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        admin = "?"
+    core.note("---- %s %s started (as administrator: %s)" % (APP_NAME, VERSION, admin))
+    config = core.load_config()
+    send = core.windows_sender() if sys.platform == "win32" else (lambda key, down: None)
+    pads = Pads(config, send)
+    pads.start()
+
+    root = tk.Tk()
+    root.title("%s %s" % (APP_NAME, VERSION))
+    root.minsize(560, 420)
+    pad = {"padx": 10, "pady": 4}
+    C = apply_theme(root, ttk)
+    import cf_ui
+    art = cf_ui.Art(root, C)
+    cf_ui.style_buttons(ttk.Style(root), art, C)
+    globals_box = {}
+    status_var = tk.StringVar(value="")
+    on_var = tk.StringVar()
+    learn_box = {"win": None, "deadline": 0}
+    devices_var = tk.StringVar(value="Looking for controllers...")
+    press_var = tk.StringVar(value="Last press: -")
+    engine_var = tk.StringVar(value="Speech engine: not loaded")
+    heard_var = tk.StringVar(value="")
+
+    def label(parent, text=None, var=None, fg=None, font=None, **kw):
+        return tk.Label(parent, text=text, textvariable=var, fg=fg or C["ink"], bg=parent["bg"],
+                        font=font or ("Segoe UI", 10), justify="left", **kw)
+
+    def section(parent, title):
+        """A small gold heading with a thin line - groups settings without boxes."""
+        f = tk.Frame(parent, bg=parent["bg"])
+        f.pack(fill="x", padx=18, pady=(12, 2))
+        label(f, title.upper(), fg=C["gold"], font=("Segoe UI Semibold", 9)).pack(side="left")
+        tk.Frame(f, bg=C["line"], height=1).pack(side="left", fill="x", expand=True, padx=(8, 0), pady=(2, 0))
+        return f
+
+    def body(parent):
+        f = tk.Frame(parent, bg=parent["bg"])
+        f.pack(fill="x", padx=18, pady=2)
+        return f
+
+    # ---- header: title + engine state
+    head = tk.Frame(root, bg=C["bg"])
+    head.pack(fill="x", padx=18, pady=(14, 4))
+    label(head, "CONTROLLER FOREVER", fg=C["gold"], font=("Segoe UI Semibold", 8)).pack(anchor="w")
+    label(head, "Voice Chat", font=("Georgia", 19, "bold")).pack(anchor="w")
+    label(head, "Hold a talk button, speak, let go - your words go into WoW chat.", fg=C["mut"]).pack(anchor="w")
+
+    # ---- last heard: a strip like the one in game
+    strip = tk.Frame(root, bg=C["pan"], highlightthickness=1, highlightbackground=C["line"])
+    strip.pack(fill="x", padx=18, pady=(8, 0))
+    dot = tk.Label(strip, text="\u25cf", fg=C["mut"], bg=C["pan"], font=("Segoe UI", 10))
+    dot.pack(side="left", padx=(10, 4), pady=6)
+    label(strip, var=engine_var, fg=C["mut"]).pack(side="left", pady=6)
+    heard_row = tk.Frame(root, bg=C["bg"])
+    heard_row.pack(fill="x", padx=18)
+    label(heard_row, var=heard_var, fg=C["blue"], font=("Segoe UI Semibold", 10), wraplength=520).pack(anchor="w", pady=(4, 0))
+    globals_box["engine_dot"] = dot
+
+    # ---- talk buttons
+    import cf_voice
+    voice_frame = root
+    s = section(root, "Talk buttons")
+    b = body(root)
+    talks_tree = ttk.Treeview(b, columns=("button", "channel", "device"), show="headings", height=3)
+    for col, title, width in (("button", "Button", 120), ("channel", "Speaks to", 140), ("device", "Controller", 220)):
+        talks_tree.heading(col, text=title)
+        talks_tree.column(col, width=width, anchor="w")
+    talks_tree.pack(fill="x")
+
+    def talk_label():
+        talks_tree.delete(*talks_tree.get_children())
+        for i, t in enumerate(config.get("talks", [])):
+            talks_tree.insert("", "end", iid=str(i), values=(t["label"], core.CHANNEL_LABEL.get(t["channel"], t["channel"]), t["device"]))
+        talks_tree.configure(height=max(2, min(5, len(config.get("talks", [])))))
+
+    def set_talk_button():
+        # (10-20: an F key works too - a paddle iCUE sends as a key - so no
+        # controller is needed for that)
+        pads.learning = "talk"
+        learn_box["deadline"] = time.time() + 10
+        status_var.set("Press the button to talk with (any button or D-pad direction, or an F key - F1 to F24; "
+                       "hold LT or RT first for a trigger combination - 10 seconds)...")
+
+    def remove_talk():
+        for iid in talks_tree.selection():
+            t = config["talks"][int(iid)]
+            core.remove_talk(config, t["guid"], t["button"], t.get("mods", "none"))
+        save()
+
+    def pick_channel(guid, device, button, label_, kind, mods="none"):
+        win = tk.Toplevel(root)
+        win.title("Talk button")
+        win.configure(bg=C["bg"])
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, text="%s%s on %s" % (core.MODS_LABEL[mods], label_, device)).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
+        tk.Label(win, text="Speaks to:").grid(row=1, column=0, sticky="w", **pad)
+        box = ttk.Combobox(win, values=[lab for _, lab, _ in core.CHANNELS], state="readonly", width=14)
+        box.set(core.CHANNELS[0][1])
+        box.grid(row=1, column=1, sticky="w", **pad)
+        tk.Label(win, fg=C["mut"], wraplength=360, justify="left",
+                 text="Group (auto): raid / instance / party / say for the group you're in. Whisper target: the player "
+                      "you target, else the last one who whispered you (both need Controller Forever 3.9.35+). "
+                      "Or say the channel first: \"party ready\", \"group pull in ten\", \"whisper on my way\". "
+                      "\"Cancel\" throws the line away.").grid(
+            row=2, column=0, columnspan=2, sticky="w", **pad)
+
+        def ok():
+            key = "default"
+            for k, lab, _ in core.CHANNELS:
+                if lab == box.get():
+                    key = k
+            core.set_talk(config, guid, device, button, label_, key, mods)
+            save()
+            win.destroy()
+            status_var.set("Talk button: %s%s -> %s.%s" % (core.MODS_LABEL[mods], label_, core.CHANNEL_LABEL[key], (
+                " It still does its own job in WoW too - a button you don't use is best." if kind == "regular" else "")))
+
+        ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=3, column=0, **pad)
+        ttk.Button(win, text="Cancel", command=win.destroy).grid(row=3, column=1, **pad)
+
+    row = tk.Frame(b, bg=C["bg"])
+    row.pack(fill="x", pady=(6, 0))
+    ttk.Button(row, style="Accent.TButton", text="+ Add Talk Button", command=set_talk_button).pack(side="left")
+    ttk.Button(row, style="Ghost.TButton", text="Remove", command=remove_talk).pack(side="left", padx=6)
+    status_lab = label(b, var=status_var, fg=C["grn"], wraplength=520)
+
+    def status_shown(*_):
+        # (only takes room when it has something to say)
+        if status_var.get():
+            status_lab.pack(anchor="w", pady=(4, 0))
+        else:
+            status_lab.pack_forget()
+
+    status_var.trace_add("write", status_shown)
+
+    # ---- options, grouped
+    open_var = tk.BooleanVar(value=config.get("talk_open_chat", True))
+    send_var = tk.BooleanVar(value=config.get("talk_send", False))
+    close_var = tk.BooleanVar(value=config.get("talk_close", False))
+    always_var = tk.BooleanVar(value=config.get("talk_always", False))
+    sounds_var = tk.BooleanVar(value=config.get("talk_sounds", True))
+    overlay_var = tk.BooleanVar(value=config.get("talk_overlay", True))
+
+    def options_changed(*_):
+        config["talk_open_chat"], config["talk_send"], config["talk_close"] = bool(open_var.get()), bool(send_var.get()), bool(close_var.get())
+        config["talk_always"], config["talk_sounds"], config["talk_overlay"] = bool(always_var.get()), bool(sounds_var.get()), bool(overlay_var.get())
+        save()
+        voice.set_always(config["talk_always"], config.get("talk_mic"))
+        if not config["talk_overlay"]:
+            overlay_hide()
+
+    def toggles(parent, items):
+        for text, var, sub in items:
+            cf_ui.toggle_row(parent, C, art, text, var, options_changed, sub)
+
+    section(root, "Sending")
+    b = body(root)
+    toggles(b, [("Open chat when I press it", open_var, None),
+                ("Send it when I let go", send_var, "Off: the line waits in chat until you send it"),
+                ("Close chat after sending", close_var, None)])
+    _, right = cf_ui.row(b, C, "Wait before sending")
+    grace_box = ttk.Combobox(right, values=["0 s", "0.25 s", "0.5 s", "0.75 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"], state="readonly", width=7)
+    grace_box.set("%g s" % config.get("talk_grace", 2))
+    grace_box.pack(side="right")
+
+    def grace_changed(*_):
+        config["talk_grace"] = float(grace_box.get().split()[0])
+        save()
+
+    grace_box.bind("<<ComboboxSelected>>", grace_changed)
+
+    section(root, "Listening")
+    b = body(root)
+    toggles(b, [("Always listening", always_var, "Wired / USB mic: catches the first word"),
+                ("Sound cues", sounds_var, None),
+                ("Show the words on screen", overlay_var, "A strip near the bottom while you talk")])
+
+    # (10-24: WoW words - the engine learns the game's names and slang, and yours)
+    wow_var = tk.BooleanVar(value=config.get("wow_words", True))
+
+    def wow_changed(*_):
+        config["wow_words"] = bool(wow_var.get())
+        save()
+        voice.set_words(config["wow_words"], config.get("custom_words", []))
+        status_var.set("WoW words: %s." % ("On - game names, spells and chat slang are spelt the game's way"
+                                           if config["wow_words"] else "Off - plain English"))
+
+    def my_words():
+        win = tk.Toplevel(root)
+        win.title("My words")
+        win.configure(bg=C["bg"])
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, wraplength=380, justify="left",
+                 text="Your own words, one per line: your characters, guild, friends, anything the game "
+                      "should spell your way (e.g. Diail, Forever Guild).").pack(anchor="w", **pad)
+        box = tk.Text(win, width=40, height=12, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=6)
+        box.insert("1.0", chr(10).join(config.get("custom_words", [])))
+        box.pack(fill="both", expand=True, **pad)
+
+        def ok():
+            import wow_vocab
+            config["custom_words"] = wow_vocab.clean_custom(box.get("1.0", "end"))
+            save()
+            voice.set_words(config.get("wow_words", True), config["custom_words"])
+            win.destroy()
+            status_var.set("My words: %d saved%s." % (len(config["custom_words"]), "" if config.get("wow_words", True)
+                                                       else " (turn WoW words on to use them)"))
+
+        buttons = tk.Frame(win, bg=C["bg"])
+        buttons.pack(fill="x", **pad)
+        ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
+        ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=6)
+
+    section(root, "Words")
+    b = body(root)
+    cf_ui.toggle_row(b, C, art, "WoW words", wow_var, wow_changed, "Zones, spells, LFG / OOM... spelt the game's way")
+    _, right = cf_ui.row(b, C, "My words", "Your characters, guild, friends")
+    ttk.Button(right, style="Ghost.TButton", text="Edit", command=my_words).pack(side="right")
+
+    section(root, "Engine and microphone")
+    b = body(root)
+    _, right = cf_ui.row(b, C, "Engine")
+    model_box = ttk.Combobox(right, values=[core.MODELS[m] for m in core.MODELS], state="readonly", width=40)
+    model_box.set(core.MODELS[config["talk_model"]])
+    model_box.pack(side="right")
+    _, mic_right = cf_ui.row(b, C, "Microphone")
+    mics = ["System default"] + [name for _, name in cf_voice.microphones()]
+    mic_box = ttk.Combobox(mic_right, values=mics, state="readonly", width=30)
+    mic_box.set(config["talk_mic"] if config["talk_mic"] in mics else "System default")
+
+    def model_changed(*_):
+        for key, lab in core.MODELS.items():
+            if lab == model_box.get():
+                config["talk_model"] = key
+        save()
+        voice.load(config["talk_model"])
+
+    def mic_changed(*_):
+        config["talk_mic"] = None if mic_box.get() == "System default" else mic_box.get()
+        save()
+        if config.get("talk_always"):
+            voice.set_always(False)
+            voice.set_always(True, config["talk_mic"])
+
+    model_box.bind("<<ComboboxSelected>>", model_changed)
+    mic_box.bind("<<ComboboxSelected>>", mic_changed)
+
+    def test_mic():
+        if config.get("talk_always"):
+            voice.set_always(False)
+        cf_voice.mic_test(config.get("talk_mic"), 3, lambda text: pads.out.put(("engine", text)))
+        if config.get("talk_always"):
+            root.after(3600, lambda: voice.set_always(True, config.get("talk_mic")))
+
+    ttk.Button(mic_right, style="Ghost.TButton", text="Test", command=test_mic).pack(side="right")
+    mic_box.pack(side="right", padx=(0, 8))
+
+    # ---- back buttons: folded away unless wanted (12-15: most players only use voice)
+    back_head = tk.Frame(root, bg=C["bg"])
+    back_head.pack(fill="x", padx=18, pady=(16, 2))
+    tk.Frame(back_head, bg=C["line"], height=1).pack(fill="x", pady=(0, 8))
+    fold = tk.Label(back_head, text="", fg=C["gold"], bg=C["bg"], font=("Segoe UI Semibold", 9), cursor="hand2")
+    fold.pack(side="left")
+    label(back_head, "  paddles / extra buttons as keys", fg=C["dim"]).pack(side="left")
+    en_var = tk.BooleanVar(value=config.get("enabled", True))
+    if art.ok:
+        on_button = cf_ui.Switch(back_head, art, en_var, lambda: toggle())
+    else:
+        on_button = ttk.Checkbutton(back_head, variable=en_var, command=lambda: toggle())
+    on_button.pack(side="right")
+    label(back_head, var=on_var, fg=C["mut"]).pack(side="right", padx=(0, 8))
+    globals_box["on_button"] = on_button
+    back = tk.Frame(root, bg=C["bg"])
+
+    label(back, var=devices_var, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 2))
+    bb = tk.Frame(back, bg=C["bg"])
+    bb.pack(fill="x", padx=18)
+    tree = ttk.Treeview(bb, columns=("name", "button", "key", "device"), show="headings", height=3)
+    for col, title, width in (("name", "Back button", 90), ("button", "Controller button", 120),
+                              ("key", "Sends key", 80), ("device", "Controller", 200)):
+        tree.heading(col, text=title)
+        tree.column(col, width=width, anchor="w")
+    tree.pack(fill="x")
+    bar = tk.Frame(back, bg=C["bg"])
+    bar.pack(fill="x", padx=18, pady=(6, 0))
+    label(back, var=press_var, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 0))
+    label(back, "Keep this app open while you play (minimised is fine). It only presses the key you picked, "
+                "while you hold the back button.", fg=C["dim"], wraplength=520).pack(anchor="w", padx=18, pady=(2, 8))
+
+    def show_back(show):
+        config["show_back_buttons"] = bool(show)
+        fold.configure(text=("\u25be  BACK BUTTONS" if show else "\u25b8  BACK BUTTONS"))
+        if show:
+            back.pack(fill="x", after=back_head)
+        else:
+            back.pack_forget()
+
+    def fold_click(_=None):
+        show_back(not config.get("show_back_buttons"))
+        core.save_config(config)
+
+    fold.bind("<Button-1>", fold_click)
+    show_back(config.get("show_back_buttons", bool(config.get("buttons"))))
+    tk.Frame(root, bg=C["bg"], height=10).pack(fill="x", side="bottom")
+
+    def refresh():
+        tree.delete(*tree.get_children())
+        for i, b_ in enumerate(config["buttons"]):
+            tree.insert("", "end", iid=str(i), values=(b_["name"], "Button %d" % (b_["button"] + 1), b_["key"], b_["device"]))
+        on = config.get("enabled", True)
+        on_var.set("On" if on else "Off")
+        if bool(en_var.get()) != bool(on):
+            en_var.set(on)
+
+    def save():
+        core.save_config(config)
+        pads.set_config(config)
+        refresh()
+        if "talk_label" in globals_box:
+            globals_box["talk_label"]()
+
+    def pick_key_and_name(guid, device, button, label_):
+        win = tk.Toplevel(root)
+        win.title("New back button")
+        win.configure(bg=C["bg"])
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, text="%s on %s" % (label_, device)).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
+        tk.Label(win, text="Back button:").grid(row=1, column=0, sticky="w", **pad)
+        name_box = ttk.Combobox(win, values=core.BUTTON_NAMES, width=10)
+        name_box.set("Xbox" if label_.startswith("Xbox") else core.next_free_name(config))
+        name_box.grid(row=1, column=1, sticky="w", **pad)
+        tk.Label(win, text="Sends key:").grid(row=2, column=0, sticky="w", **pad)
+        key_box = ttk.Combobox(win, values=core.KEY_ORDER, width=10, state="readonly")
+        key_box.set(core.next_free_key(config) or "F13")
+        key_box.grid(row=2, column=1, sticky="w", **pad)
+
+        def ok():
+            core.add_button(config, guid, device, button, key_box.get(), name_box.get().strip() or core.next_free_name(config))
+            save()
+            win.destroy()
+            named = name_box.get().strip() or "it"
+            status_var.set(("Saved. In WoW: Controller Forever > Buttons > Xbox Button, set it up, then press it."
+                            " (If the Xbox Game Bar opens too: Windows Settings > Gaming > Xbox Game Bar,"
+                            " turn off opening it with the controller button.)") if named == "Xbox" else
+                           "Saved. In WoW: Controller Forever > Back Buttons > set up %s, then press it." % named)
+
+        ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=3, column=0, **pad)
+        ttk.Button(win, text="Cancel", command=win.destroy).grid(row=3, column=1, **pad)
+
+    def add():
+        if not pads.devices:
+            messagebox.showinfo(APP_NAME, "No controller found. Plug it in (or connect it) and try again.")
+            return
+        pads.learning = "button"
+        learn_box["deadline"] = time.time() + 10
+        status_var.set("Press the back button now (10 seconds)...")
+        show_back(True)
+
+    def remove():
+        for iid in tree.selection():
+            b_ = config["buttons"][int(iid)]
+            core.remove_button(config, b_["guid"], b_["button"])
+        save()
+
+    def toggle():
+        config["enabled"] = bool(en_var.get())
+        save()
+
+    ttk.Button(bar, style="Accent.TButton", text="+ Add Back Button", command=add).pack(side="left")
+    ttk.Button(bar, style="Ghost.TButton", text="Remove", command=remove).pack(side="left", padx=6)
+
+    # The words on screen: a small always-on-top strip near the bottom
+    # (a game in exclusive full screen hides it; borderless / windowed shows it).
+    overlay = {"win": None, "label": None, "hide_at": 0}
+
+    def overlay_show(text, seconds):
+        if not config.get("talk_overlay", True):
+            return
+        try:
+            if overlay["win"] is None:
+                w = tk.Toplevel(root)
+                w.overrideredirect(True)
+                w.attributes("-topmost", True)
+                w.attributes("-alpha", 0.88)
+                w.configure(bg="#101418")
+                lab = tk.Label(w, text="", font=("Segoe UI", 15), fg="#f3e6b8", bg="#101418", padx=18, pady=8, wraplength=900)
+                lab.pack()
+                overlay["win"], overlay["label"] = w, lab
+            overlay["label"].configure(text=text)
+            overlay["win"].update_idletasks()
+            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+            ww, wh = overlay["win"].winfo_reqwidth(), overlay["win"].winfo_reqheight()
+            overlay["win"].geometry("+%d+%d" % ((sw - ww) // 2, int(sh * 0.78) - wh // 2))
+            overlay["win"].deiconify()
+            overlay["win"].attributes("-topmost", True)
+            overlay["hide_at"] = time.time() + seconds
+        except Exception:
+            pass
+
+    def overlay_hide():
+        try:
+            if overlay["win"] is not None:
+                overlay["win"].withdraw()
+        except Exception:
+            pass
+        overlay["hide_at"] = 0
+
+    voice = cf_voice.Voice(lambda text: pads.out.put(("engine", text)),
+                           lambda text, took: pads.out.put(("heard", ('Heard: "%s"  (%.2f s)' % (text, took))
+                                                            if text else "Heard nothing.")))
+    pads.voice = voice
+    voice.set_words(config.get("wow_words", True), config.get("custom_words", []))
+    voice.load(config["talk_model"])
+    if config.get("talk_always"):
+        voice.set_always(True, config.get("talk_mic"))
+    talk_label()
+    globals_box["talk_label"] = talk_label
+
+    tick = {}
+
+    def poll():
+        if pads.learning and time.time() > learn_box["deadline"]:
+            pads.learning = False
+            status_var.set("Nothing came in. This controller doesn't send that back button to Windows as its own "
+                           "button - try its other modes (XInput / DInput / Switch), or set it up in Steam Input.")
+        try:
+            while True:
+                msg = pads.out.get_nowait()
+                if msg[0] == "devices":
+                    devices_var.set("Controllers: " + (", ".join("%s (%d buttons)" % (n, c) for n, _, c in msg[1])
+                                                     or "none found - plug one in"))
+                elif msg[0] == "learned" and msg[6] == "talk":
+                    _, guid, device, button, kind, label, _, mods = msg
+                    status_var.set("")
+                    pick_channel(guid, device, button, label, kind, mods)
+                elif msg[0] == "talk":
+                    heard_var.set(msg[1])
+                    overlay_show(msg[1], 30)
+                elif msg[0] == "overlay":
+                    overlay_show(msg[1], 2.5)
+                elif msg[0] == "heard":
+                    heard_var.set(msg[1])
+                elif msg[0] == "learned":
+                    _, guid, device, button, kind, label, _, _ = msg
+                    if kind == "regular":
+                        status_var.set("That came in as %s. Your controller copies %s on that back button, so this app "
+                                       "can't tell them apart. Try the controller's other modes (XInput / DInput / "
+                                       "Switch), or its own app." % (label, label))
+                    else:
+                        status_var.set("")
+                        pick_key_and_name(guid, device, button, label)
+                elif msg[0] == "press":
+                    _, device, label, key = msg
+                    press_var.set("Last press: %s on %s%s" % (label, device, (" -> " + key) if key else ""))
+                elif msg[0] == "engine":
+                    engine_var.set(msg[1])
+                    low = msg[1].lower()
+                    globals_box["engine_dot"].configure(fg=C["grn"] if "ready" in low else
+                                                        C["red"] if ("didn't" in low or "couldn't" in low) else C["gold"])
+                elif msg[0] == "error":
+                    status_var.set(msg[1])
+        except queue.Empty:
+            pass
+        if overlay["hide_at"] and time.time() > overlay["hide_at"]:
+            overlay_hide()
+        tick["n"] = tick.get("n", 0) + 1
+        if tick["n"] % 100 == 0:  # (every 5 s: a stuck engine load is retried)
+            voice.ensure_loaded(config["talk_model"])
+        root.after(50, poll)
+
+    def closing():
+        try:
+            voice.set_always(False)
+        except Exception:
+            pass
+        pads.stopping = True
+        pads.join(timeout=1)
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", closing)
+    refresh()
+    poll()
+    root.mainloop()
+
+
+def self_test(sample, out_path):
+    """--selftest sample.wav out.txt: the speech engine on a sample, the
+    result written to out.txt. No window, no microphone, no keys."""
+    import wave
+    import numpy as np
+    import cf_voice
+    lines = []
+    try:
+        w = wave.open(sample)
+        audio = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+        heard = []
+        v = cf_voice.Voice(lines.append, lambda text, took: heard.append((text, took)))
+        v.load(sys.argv[sys.argv.index("--selftest") + 3] if len(sys.argv) > sys.argv.index("--selftest") + 3 else "tiny.en")
+        for _ in range(1200):
+            if v.model is not None or not v.loading:
+                break
+            time.sleep(0.1)
+
+        class Done:
+            def stop(self): pass
+            def close(self): pass
+
+        v.stream, v.chunks, v.started, v.held = Done(), [audio], time.time() - 5, True
+        v.stop(lambda text: None)
+        for _ in range(200):
+            if heard:
+                break
+            time.sleep(0.05)
+        lines.append("heard %r in %.2f s" % heard[0] if heard else "heard nothing")
+        lines.append("microphones: %s" % ", ".join(n for _, n in cf_voice.microphones()))
+    except Exception as err:
+        lines.append("FAILED: %r" % (err,))
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(chr(10).join(lines))
+
+
+def raw_scan(argv):
+    """--rawscan [seconds] [out.txt]: the controller's raw HID reports,
+    every change printed (and written to the file), sends nothing."""
+    import cf_hid
+    seconds = 15
+    out_path = None
+    for a in argv:
+        if a.isdigit():
+            seconds = int(a)
+        elif a.lower().endswith(".txt"):
+            out_path = a
+    lines = []
+
+    def say(text):
+        print(text)
+        lines.append(text)
+
+    try:
+        cf_hid.scan(seconds, say)
+    except Exception as err:
+        say("FAILED: %r" % (err,))
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(chr(10).join(lines))
+
+
+if __name__ == "__main__":
+    if "--rawscan" in sys.argv:
+        raw_scan(sys.argv[sys.argv.index("--rawscan") + 1:])
+    elif "--selftest" in sys.argv:
+        i = sys.argv.index("--selftest")
+        self_test(sys.argv[i + 1], sys.argv[i + 2])
+    elif "--list" in sys.argv:
+        list_controllers()
+    else:
+        main_window()
