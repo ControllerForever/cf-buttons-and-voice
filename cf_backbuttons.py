@@ -23,7 +23,7 @@ os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 import cf_backbuttons_core as core
 
 APP_NAME = "CF Buttons and Voice"
-VERSION = "3.6"
+VERSION = "3.7"
 
 
 class Pads(threading.Thread):
@@ -218,7 +218,7 @@ class Pads(threading.Thread):
             return  # (the release of the cancelling tap)
 
         def type_text(text):
-            line = core.route_text(text, channel) if text else None
+            line = core.route_text(text, channel, config.get("talk_language", "en")) if text else None
             core.note("heard %r -> typing %r (send it: %s)" % (text, line, config.get("talk_send", False)))
             if line:
                 grace = config.get("talk_grace", 2) if config.get("talk_send", False) else 0
@@ -587,23 +587,52 @@ def main_window():
     _, right = cf_ui.row(b, C, "My words", "Your characters, guild, friends")
     ttk.Button(right, style="Ghost.TButton", text="Edit", command=my_words).pack(side="right")
 
-    section(root, "Engine and microphone")
+    section(root, "Language and microphone")
     b = body(root)
-    _, right = cf_ui.row(b, C, "Engine")
-    model_box = ttk.Combobox(right, values=[core.MODELS[m] for m in core.MODELS], state="readonly", width=40)
-    model_box.set(core.MODELS[config["talk_model"]])
-    model_box.pack(side="right")
+    # (12-16) language + engine: one summary row; Change opens the language picker
+    lang_row, lang_right = cf_ui.row(b, C, "Language", "")
+    lang_sub = lang_row.winfo_children()[0].winfo_children()
+    lang_title = lang_sub[0]
+    lang_detail = tk.Label(lang_row.winfo_children()[0], text="", fg=C["dim"], bg=b["bg"], font=("Segoe UI", 9), anchor="w")
+    lang_detail.pack(anchor="w")
+
+    def show_language(flash=False):
+        lang = config.get("talk_language", "en")
+        eng = config["talk_model"]
+        lang_title.configure(text="%s  \u00b7  %s" % (core.LANGUAGE_NAME.get(lang, lang), core.ENGINE_SHORT.get(eng, core.MODELS.get(eng, eng))))
+        m = core.RANKING.get(lang, {}).get(eng)
+        lang_detail.configure(text=("%.1f%% errors  \u00b7  %.1f s after you let go%s" % (m[0], m[1], "  \u00b7  \u2605 recommended" if eng == core.best_engine(lang) else ""))
+                              if m else "Not tested on WoW lines yet")
+        if flash:
+            seq = [C["blue2"], C["blue"], C["ink"]]
+            for i, col in enumerate(seq):
+                root.after(140 * i, lambda c=col: lang_title.configure(fg=c))
+
+    def apply_language(lang, eng):
+        config["talk_language"], config["talk_model"] = lang, eng
+        voice.set_language(lang)
+        save()
+        voice.load(eng)
+        show_language(flash=True)
+
+    if config["talk_model"] not in core.engines_for(config.get("talk_language", "en")):
+        config["talk_model"] = core.best_engine(config.get("talk_language", "en"))
+    picker = {"p": None}
+
+    def open_picker():
+        import cf_langpick
+        if cf_langpick.Image is None:
+            return
+        picker["p"] = cf_langpick.Picker(root, C, art.s if art.ok else 1.0, config, voice, apply_language,
+                                         on_close=lambda: show_language(flash=True))
+        picker["p"].open()
+
+    ttk.Button(lang_right, style="Ghost.TButton", text="Change", command=open_picker).pack(side="right")
+    show_language()
     _, mic_right = cf_ui.row(b, C, "Microphone")
     mics = ["System default"] + [name for _, name in cf_voice.microphones()]
     mic_box = ttk.Combobox(mic_right, values=mics, state="readonly", width=30)
     mic_box.set(config["talk_mic"] if config["talk_mic"] in mics else "System default")
-
-    def model_changed(*_):
-        for key, lab in core.MODELS.items():
-            if lab == model_box.get():
-                config["talk_model"] = key
-        save()
-        voice.load(config["talk_model"])
 
     def mic_changed(*_):
         config["talk_mic"] = None if mic_box.get() == "System default" else mic_box.get()
@@ -612,7 +641,6 @@ def main_window():
             voice.set_always(False)
             voice.set_always(True, config["talk_mic"])
 
-    model_box.bind("<<ComboboxSelected>>", model_changed)
     mic_box.bind("<<ComboboxSelected>>", mic_changed)
 
     def test_mic():
@@ -781,6 +809,7 @@ def main_window():
                                                             if text else "Heard nothing.")))
     pads.voice = voice
     voice.set_words(config.get("wow_words", True), config.get("custom_words", []))
+    voice.set_language(config.get("talk_language", "en"))
     voice.load(config["talk_model"])
     if config.get("talk_always"):
         voice.set_always(True, config.get("talk_mic"))

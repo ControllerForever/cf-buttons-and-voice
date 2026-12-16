@@ -9,6 +9,9 @@ CF Buttons and Voice is written from scratch for Controller Forever. The idea of
 | Fast WoW adapter (our small add-on to Moonshine, trained on WoW chat lines) | Controller Forever | MIT |
 | Whisper tiny / base / small English (through faster-whisper) | OpenAI | MIT |
 | Parakeet TDT 0.6B v3 (through onnx-asr) | NVIDIA | CC-BY-4.0 |
+| Canary 1B v2 (through onnx-asr) | NVIDIA | CC-BY-4.0 |
+| GigaAM v3 (Russian, through onnx-asr) | Salute Devices | MIT |
+| Moonshine Japanese / Chinese | Moonshine AI | Moonshine Community License (free under $1M yearly revenue) |
 
 The Fast WoW adapter was trained on synthetic speech of WoW chat lines (made with ElevenLabs voices) plus Moonshine's general English replay set (`moonshine-ai/yodas-en-replay`), using Moonshine's own LoRA tools. The training audio is not included here.
 

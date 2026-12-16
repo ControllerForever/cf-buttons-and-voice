@@ -128,6 +128,101 @@ MOONWOW = "moonshine-wow"
 MODELS = {"tiny.en": "Fastest (Whisper tiny)", "base.en": "Better (Whisper base)",
           "small.en": "Accurate (Whisper small) - best for WoW words",
           MOONWOW: "Fast WoW (Moonshine, trained on WoW words)", PARAKEET: "Parakeet (no WoW word hints)"}
+# (12-16: other languages - Whisper's multilingual models; Parakeet v3 is multilingual already)
+MODELS.update({"small": "Whisper small (multilingual)", "medium": "Whisper medium (multilingual)",
+               "large-v3-turbo": "Whisper turbo (multilingual)",
+               "canary": "Canary 1B (NVIDIA, European languages)", "gigaam": "GigaAM v3 (Russian)",
+               "moonshine-ja": "Moonshine (Japanese)", "moonshine-zh": "Moonshine (Chinese)"})
+CANARY_LANGS = {"en", "de", "fr", "es", "it", "pt", "ru"}
+
+# Languages the app hears. (code, name shown, engines that can do it)
+LANGUAGES = [("en", "English"), ("de", "Deutsch"), ("fr", "Fran\u00e7ais"), ("es", "Espa\u00f1ol"),
+             ("it", "Italiano"), ("pt", "Portugu\u00eas"), ("ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"),
+             ("zh", "\u4e2d\u6587"), ("ko", "\ud55c\uad6d\uc5b4"), ("ja", "\u65e5\u672c\u8a9e")]
+LANGUAGE_NAME = dict(LANGUAGES)
+# (12-16) the language picker: greeting, a line to try (it shows the channel words), tile colour
+LANG_INFO = {
+    "en": ("Hello", "Party, ready to pull", "#4aa8ff"),
+    "de": ("Hallo", "Gruppe, wir sind bereit", "#e0b04a"),
+    "fr": ("Bonjour", "Groupe, on y va", "#6c8cff"),
+    "es": ("Hola", "Grupo, estamos listos", "#ff8a5c"),
+    "it": ("Ciao", "Gruppo, siamo pronti", "#5fd38d"),
+    "pt": ("Ol\u00e1", "Grupo, estamos prontos", "#3fcf9f"),
+    "ru": ("\u041f\u0440\u0438\u0432\u0435\u0442", "\u0413\u0440\u0443\u043f\u043f\u0430, \u043c\u044b \u0433\u043e\u0442\u043e\u0432\u044b", "#c88cff"),
+    "zh": ("\u4f60\u597d", "\u961f\u4f0d \u6211\u4eec\u51c6\u5907\u597d\u4e86", "#ff6b6b"),
+    "ko": ("\uc548\ub155\ud558\uc138\uc694", "\ud30c\ud2f0 \uc900\ube44\ub410\uc5b4\uc694", "#5ac8fa"),
+    "ja": ("\u3053\u3093\u306b\u3061\u306f", "\u30d1\u30fc\u30c6\u30a3\u30fc \u6e96\u5099\u3067\u304d\u305f", "#ff7eb6"),
+}
+ENGINE_SHORT = {"tiny.en": "Whisper tiny", "base.en": "Whisper base", "small.en": "Whisper small",
+                "moonshine-wow": "Fast WoW", "parakeet": "Parakeet", "small": "Whisper small",
+                "medium": "Whisper medium", "large-v3-turbo": "Whisper turbo", "canary": "Canary",
+                "gigaam": "GigaAM", "moonshine-ja": "Moonshine", "moonshine-zh": "Moonshine"}
+PARAKEET_LANGS = {"en", "de", "fr", "es", "it", "pt", "ru"}
+NO_SPACE_LANGS = {"zh", "ja"}
+
+
+# (12-16) Measured on our WoW test lines (work/voice-bench): per language,
+# engine -> (error %, seconds after you let go). WER, or CER for zh / ja / ko.
+RANKING = {
+    "en": {MOONWOW: (7.7, 0.19), "small.en": (7.0, 1.13), PARAKEET: (9.4, 0.41)},
+    "de": {"medium": (3.3, 3.31), PARAKEET: (3.9, 0.45), "large-v3-turbo": (3.9, 5.17), "small": (4.1, 1.38), "canary": (4.5, 0.87)},
+    "fr": {"large-v3-turbo": (6.4, 5.16), PARAKEET: (7.2, 0.45), "canary": (7.5, 0.88), "medium": (8.8, 2.75), "small": (13.9, 1.26)},
+    "es": {"large-v3-turbo": (4.0, 5.17), "medium": (4.6, 3.00), PARAKEET: (5.1, 0.44), "small": (5.6, 1.26), "canary": (6.0, 0.89)},
+    "it": {"large-v3-turbo": (0.6, 5.00), "medium": (1.6, 2.76), "canary": (3.5, 0.77), PARAKEET: (5.3, 0.48), "small": (7.6, 1.26)},
+    "pt": {"large-v3-turbo": (7.1, 6.78), "canary": (10.3, 0.71), "medium": (10.3, 2.72), PARAKEET: (10.5, 0.52), "small": (11.4, 1.26)},
+    "ru": {"large-v3-turbo": (5.4, 9.09), "medium": (6.3, 2.89), "gigaam": (8.2, 0.21), PARAKEET: (8.8, 0.50), "canary": (9.1, 0.74), "small": (13.2, 1.26)},
+    "zh": {"large-v3-turbo": (23.9, 8.61), "moonshine-zh": (27.3, 0.11), "medium": (34.6, 3.01), "small": (41.1, 1.25)},
+    "ko": {"large-v3-turbo": (3.7, 8.01), "medium": (4.9, 3.11), "small": (5.8, 1.24)},
+    "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
+}
+WAIT_COST = 2.0  # % errors a second of waiting is worth, for "recommended"
+
+
+def ranked_engines(lang):
+    """(pure) The engines for a language, most accurate first (unmeasured ones last)."""
+    measured = RANKING.get(lang, {})
+    names = engines_for(lang)
+    known = sorted((e for e in names if e in measured), key=lambda e: (measured[e][0], measured[e][1]))
+    return known + [e for e in names if e not in measured]
+
+
+def best_engine(lang):
+    """(pure) The recommended engine: accuracy and speed together - every second
+    of waiting counts like WAIT_COST more percent of errors (12-16)."""
+    measured = RANKING.get(lang, {})
+    names = [e for e in engines_for(lang) if e in measured]
+    if names:
+        return min(names, key=lambda e: measured[e][0] + WAIT_COST * measured[e][1])
+    ranked = ranked_engines(lang)
+    return ranked[0] if ranked else "tiny.en"
+
+
+def engine_label(lang, engine):
+    """(pure) 'n. Name - 4.1% errors, 0.4 s  (recommended)' for the engine list."""
+    measured = RANKING.get(lang, {})
+    name = MODELS.get(engine, engine)
+    if engine not in measured:
+        return "%s  (not measured)" % name
+    rank = ranked_engines(lang).index(engine) + 1
+    err, wait = measured[engine]
+    return "%d. %s - %.1f%% errors, %.1f s%s" % (rank, name, err, wait,
+                                              "  \u2605 recommended" if engine == best_engine(lang) else "")
+
+
+def engines_for(lang):
+    """(pure) Engines that can hear this language."""
+    if lang == "en":
+        return ["tiny.en", "base.en", "small.en", MOONWOW, PARAKEET]
+    out = ["small", "medium", "large-v3-turbo"]
+    if lang in PARAKEET_LANGS:
+        out.insert(0, PARAKEET)
+    if lang in CANARY_LANGS:
+        out.append("canary")
+    if lang == "ru":
+        out.append("gigaam")
+    if lang in ("ja", "zh"):
+        out.append("moonshine-" + lang)
+    return out
 
 # Chat channels a talk button can speak to: what goes in front of the words.
 # (Group and Whisper target are Controller Forever's own commands - the
@@ -143,16 +238,56 @@ VOICE_CHANNELS = {"say": "say", "party": "party", "raid": "raid", "guild": "guil
                   "yell": "yell", "shout": "yell", "reply": "reply", "group": "group", "general": "general",
                   "whisper": "target", "tell": "target"}
 CANCEL_WORDS = ("cancel", "never mind", "nevermind", "scratch that", "forget it")
+# (12-16) the same, per language: the words players say for each chat (as the game names them)
+VOICE_CHANNELS_BY_LANG = {
+    "de": {"sagen": "say", "sag": "say", "gruppe": "party", "schlachtzug": "raid", "raid": "raid", "gilde": "guild",
+           "instanz": "instance", "schreien": "yell", "schrei": "yell", "antworten": "reply", "antwort": "reply",
+           "allgemein": "general", "fl\u00fcstern": "target", "fl\u00fcster": "target"},
+    "fr": {"dire": "say", "groupe": "party", "raid": "raid", "guilde": "guild", "instance": "instance", "crier": "yell",
+           "r\u00e9pondre": "reply", "g\u00e9n\u00e9ral": "general", "chuchoter": "target", "murmurer": "target"},
+    "es": {"decir": "say", "di": "say", "grupo": "party", "banda": "raid", "raid": "raid", "hermandad": "guild",
+           "estancia": "instance", "instancia": "instance", "gritar": "yell", "grita": "yell", "responder": "reply",
+           "general": "general", "susurrar": "target", "susurra": "target"},
+    "it": {"dire": "say", "di": "say", "gruppo": "party", "incursione": "raid", "raid": "raid", "gilda": "guild",
+           "istanza": "instance", "urla": "yell", "urlare": "yell", "rispondi": "reply", "generale": "general",
+           "sussurra": "target", "sussurrare": "target"},
+    "pt": {"dizer": "say", "diga": "say", "grupo": "party", "raide": "raid", "raid": "raid", "guilda": "guild",
+           "inst\u00e2ncia": "instance", "gritar": "yell", "grita": "yell", "responder": "reply", "geral": "general",
+           "sussurrar": "target", "sussurra": "target"},
+    "ru": {"\u0441\u043a\u0430\u0437\u0430\u0442\u044c": "say", "\u0433\u0440\u0443\u043f\u043f\u0430": "party",
+           "\u0433\u0440\u0443\u043f\u043f\u0435": "party", "\u0440\u0435\u0439\u0434": "raid",
+           "\u0433\u0438\u043b\u044c\u0434\u0438\u044f": "guild", "\u0433\u0438\u043b\u044c\u0434\u0438\u0438": "guild",
+           "\u043a\u0440\u0438\u043a": "yell", "\u043a\u0440\u0438\u043a\u043d\u0443\u0442\u044c": "yell",
+           "\u043e\u0442\u0432\u0435\u0442": "reply", "\u043e\u0442\u0432\u0435\u0442\u0438\u0442\u044c": "reply",
+           "\u0448\u0435\u043f\u043e\u0442": "target", "\u0448\u0435\u043f\u043d\u0443\u0442\u044c": "target"},
+    "zh": {"\u8bf4": "say", "\u961f\u4f0d": "party", "\u5c0f\u961f": "party", "\u56e2\u961f": "raid",
+           "\u516c\u4f1a": "guild", "\u526f\u672c": "instance", "\u558a\u8bdd": "yell", "\u56de\u590d": "reply",
+           "\u5bc6\u8bed": "target", "\u60c4\u6084\u8bdd": "target"},
+    "ko": {"\uc77c\ubc18": "say", "\ud30c\ud2f0": "party", "\uacf5\uaca9\ub300": "raid", "\uae38\ub4dc": "guild",
+           "\uc778\uc2a4\ud134\uc2a4": "instance", "\uc678\uce58\uae30": "yell", "\ub2f5\uc7a5": "reply",
+           "\uadd3\uc18d\ub9d0": "target"},
+    "ja": {"\u30d1\u30fc\u30c6\u30a3\u30fc": "party", "\u30ec\u30a4\u30c9": "raid", "\u30ae\u30eb\u30c9": "guild",
+           "\u53eb\u3076": "yell", "\u8fd4\u4fe1": "reply", "\u3055\u3055\u3084\u304d": "target", "\u8a00\u3046": "say"},
+}
+CANCEL_WORDS_BY_LANG = {
+    "de": ("abbrechen", "vergiss es", "egal"), "fr": ("annuler", "laisse tomber", "oublie"),
+    "es": ("cancelar", "olv\u00eddalo", "da igual"), "it": ("annulla", "lascia perdere", "lascia stare"),
+    "pt": ("cancelar", "esquece", "deixa pra l\u00e1"),
+    "ru": ("\u043e\u0442\u043c\u0435\u043d\u0430", "\u043e\u0442\u043c\u0435\u043d\u0438\u0442\u044c", "\u0437\u0430\u0431\u0443\u0434\u044c"),
+    "zh": ("\u53d6\u6d88", "\u7b97\u4e86"), "ko": ("\ucde8\uc18c", "\ub410\uc5b4"), "ja": ("\u30ad\u30e3\u30f3\u30bb\u30eb", "\u3084\u3081")}
 
 
-def route_text(text, channel="default"):
+def route_text(text, channel="default", lang="en"):
     """(pure) The line to put in chat: the button's channel in front, or the
     channel said first ("raid pull in ten"); "whisper Bob hi" -> /w Bob hi;
-    a cancel word alone -> None (nothing goes in)."""
+    a cancel word alone -> None (nothing goes in). Other languages use their
+    own channel / cancel words (12-16)."""
     import re
     text = (text or "").strip()
     if not text:
         return None
+    if lang and lang != "en":
+        return _route_other(text, channel, lang)
     plain = re.sub(r"[^a-z0-9' ]", " ", text.lower())
     plain = " ".join(plain.split())
     if plain in CANCEL_WORDS:
@@ -181,6 +316,32 @@ KEYBOARD = "keyboard"
 F_KEYS = dict((0x70 + i, "F%d" % (i + 1)) for i in range(24))
 
 
+
+def _route_other(text, channel, lang):
+    """(pure) route_text for a language other than English."""
+    import unicodedata
+    def plain(t):
+        t = unicodedata.normalize("NFKC", t).lower()
+        return " ".join("".join(" " if unicodedata.category(c)[0] in "PS" else c for c in t).split())
+    p = plain(text)
+    if p in CANCEL_WORDS_BY_LANG.get(lang, ()):
+        return None
+    words = VOICE_CHANNELS_BY_LANG.get(lang, {})
+    nospace = lang in NO_SPACE_LANGS
+    for w in sorted(words, key=len, reverse=True):
+        if nospace and p.startswith(w) or not nospace and (p == w or p.startswith(w + " ")):
+            # (cut the channel word off the original text, keeping its spelling)
+            rest = text.strip()
+            k = 0
+            for idx, ch in enumerate(rest):
+                if plain(rest[:idx + 1]).replace(" ", "") == w.replace(" ", ""):
+                    k = idx + 1
+                    break
+            rest = rest[k:].lstrip(" ,.:;\u3001\uff0c\u3002\uff1a").strip()
+            if not rest:
+                return None
+            return CHANNEL_PREFIX.get(words[w], "") + rest[0].upper() + rest[1:]
+    return CHANNEL_PREFIX.get(channel, "") + text
 def keyboard_talk_keys(config):
     """The F keys that are talk buttons."""
     return sorted(t["button"] for t in config.get("talks", []) if t.get("guid") == KEYBOARD and t["button"] in F_KEYS)
@@ -218,12 +379,20 @@ def is_talk(config, guid, button, mods="none"):
     return None
 
 
-def clean_text(text):
+def clean_text(text, lang="en"):
     """What the speech model heard, ready to type: one line, no [noise] tags,
-    nothing chat would cut (|, the game's colour codes)."""
+    nothing chat would cut (|, the game's colour codes). Other languages keep
+    their letters (12-16); English stays plain ASCII as before."""
     import re
-    text = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", str(text or ""))
+    text = re.sub(r"\[[^\]]*\]|\([^)]*\)|\uff08[^\uff09]*\uff09", " ", str(text or ""))
     text = text.replace("|", " ").replace(chr(10), " ").replace(chr(13), " ")
+    if lang and lang != "en":
+        import unicodedata
+        text = unicodedata.normalize("NFC", text)
+        text = "".join(ch for ch in text if unicodedata.category(ch)[0] != "C")
+        text = re.sub(r"\s+", " ", text).strip()
+        data = text.encode("utf-8")[:255]  # (WoW's chat limit is 255 bytes)
+        return data.decode("utf-8", "ignore")
     # (10-18: the game showed "hey, ????????" - only plain characters are typed)
     import unicodedata
     text = unicodedata.normalize("NFKD", text)
@@ -272,6 +441,7 @@ def load_config(path=None):
             "talk_send": data.get("talk_send") is True,
             "talk_close": data.get("talk_close") is True,
             "talk_model": data.get("talk_model") if data.get("talk_model") in MODELS else "tiny.en",
+            "talk_language": data.get("talk_language") if data.get("talk_language") in LANGUAGE_NAME else "en",
             # (10-24: WoW words - the engines learn the game's names and slang,
             # plus the player's own: character, guild, friends)
             "wow_words": data.get("wow_words") is not False,

@@ -47,6 +47,25 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 
 On our WoW test set (281 spoken lines, six voices and accents): Fast WoW 7.7% word errors in 0.2 s, Whisper small 7.0% in 1.1 s.
 
+## Languages
+
+**Language and microphone > Change** picks the language you speak: English, Deutsch, Français, Español, Italiano, Português, Русский, 中文, 한국어, 日本語. For each language the engines are ranked on 90 spoken WoW chat lines (three native voices), and the recommended one is picked for you:
+
+| Language | Recommended | Errors | Wait | Most accurate (slower) |
+|---|---|---|---|---|
+| English | Fast WoW | 7.7% | 0.2 s | Whisper small 7.0%, 1.1 s |
+| Deutsch | Parakeet | 3.9% | 0.5 s | Whisper medium 3.3%, 3.3 s |
+| Français | Parakeet | 7.2% | 0.5 s | Whisper turbo 6.4%, 5.2 s |
+| Español | Parakeet | 5.1% | 0.4 s | Whisper turbo 4.0%, 5.2 s |
+| Italiano | Canary | 3.5% | 0.8 s | Whisper turbo 0.6%, 5.0 s |
+| Português | Parakeet | 10.5% | 0.5 s | Whisper turbo 7.1%, 6.8 s |
+| Русский | GigaAM | 8.2% | 0.2 s | Whisper turbo 5.4%, 9.1 s |
+| 中文 | Moonshine | 27.3%* | 0.1 s | Whisper turbo 23.9%*, 8.6 s |
+| 한국어 | Whisper small | 5.8%* | 1.2 s | Whisper turbo 3.7%*, 8.0 s |
+| 日本語 | Moonshine | 11.9%* | 0.3 s | Whisper turbo 10.4%*, 5.1 s |
+
+\* character errors. "Say the channel first" and "cancel" work in every language ("Gruppe, wir sind bereit" goes to party). The WoW word fixes are English only for now.
+
 **Microphone:** your headset's USB dongle or a wired mic. Avoid Bluetooth "Hands-Free" mics - they drop the game's sound to phone-call quality.
 
 **If it hears you but types nothing in WoW:** run the app the same way as WoW / Battle.net - both as administrator, or neither.

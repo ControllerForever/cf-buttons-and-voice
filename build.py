@@ -11,11 +11,13 @@ sys.exit(subprocess.call([sys.executable, "-m", "PyInstaller", "--noconfirm", "-
                           # (the speech engine, its data and the microphone library)
                           "--collect-all", "ctranslate2", "--collect-data", "faster_whisper",
                           "--collect-all", "sounddevice", "--collect-binaries", "_sounddevice_data",
-                          "--hidden-import", "cf_voice", "--hidden-import", "cf_hid", "--hidden-import", "cf_moonwow", "--hidden-import", "cf_ui",
+                          "--hidden-import", "cf_voice", "--hidden-import", "cf_hid", "--hidden-import", "cf_moonwow", "--hidden-import", "cf_ui", "--hidden-import", "cf_langpick",
                           # (WoW words: the game's vocabulary and the plain-English list it leaves alone)
                           "--hidden-import", "wow_vocab", "--hidden-import", "wow_english", "--collect-all", "hid",
                           # (Parakeet: onnx-asr on onnxruntime)
                           "--collect-all", "onnx_asr", "--collect-all", "onnxruntime",
                           # (12-15: Fast WoW = Moonshine on onnxruntime + its tokenizer)
                           "--collect-all", "tokenizers",
+                          # (12-16: Japanese / Chinese Moonshine - its engine library and DLL)
+                          "--collect-all", "moonshine_voice",
                           "cf_backbuttons.py"], cwd=here))
