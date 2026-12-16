@@ -1,0 +1,64 @@
+"""Presses keys in the focused X window with XTEST (run as the player, not root).
+
+    python3 xtest_keys.py enter|paste|escape [enter|paste|escape ...]
+
+Uses the system's libX11 / libXtst through ctypes (no packages). Refuses when
+no window has focus. Exit 0 = done, 2 = no display / focus, 3 = no XTEST.
+"""
+import ctypes
+import ctypes.util
+import sys
+import time
+
+KEYSYMS = {"enter": 0xFF0D, "escape": 0xFF1B, "control": 0xFFE3, "v": 0x0076}
+
+
+def main(actions):
+    x11 = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+    try:
+        xt = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+    except OSError:
+        return 3
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+    x11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
+    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x11.XDefaultRootWindow.restype = ctypes.c_ulong
+    x11.XFlush.argtypes = x11.XSync.argtypes = [ctypes.c_void_p]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    xt.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        return 2
+    try:
+        focus, revert = ctypes.c_ulong(0), ctypes.c_int(0)
+        x11.XGetInputFocus(dpy, ctypes.byref(focus), ctypes.byref(revert))
+        if focus.value in (0, 1) or focus.value == x11.XDefaultRootWindow(dpy):
+            return 2
+
+        def key(sym, down):
+            xt.XTestFakeKeyEvent(dpy, x11.XKeysymToKeycode(dpy, KEYSYMS[sym]), 1 if down else 0, 0)
+            x11.XFlush(dpy)
+
+        for act in actions:
+            if act == "paste":
+                key("control", True)
+                key("v", True)
+                time.sleep(0.03)
+                key("v", False)
+                key("control", False)
+            else:
+                key(act, True)
+                time.sleep(0.03)
+                key(act, False)
+            x11.XSync(dpy, 0)
+            time.sleep(0.05)
+        return 0
+    finally:
+        x11.XCloseDisplay(dpy)
+
+
+if __name__ == "__main__":
+    sys.exit(main([a for a in sys.argv[1:] if a in ("enter", "paste", "escape")]))

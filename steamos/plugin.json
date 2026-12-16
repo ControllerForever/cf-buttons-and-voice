@@ -1,0 +1,11 @@
+{
+  "name": "CF Voice",
+  "author": "Diail (Controller Forever)",
+  "flags": ["root"],
+  "api_version": 1,
+  "publish": {
+    "tags": ["voice", "speech-to-text", "chat", "world-of-warcraft", "controller-forever"],
+    "description": "Voice chat for WoW Forever with Controller Forever: hold a button, speak, let go - your words go into chat. Speech to text runs on your Deck, trained on WoW words.",
+    "image": "https://raw.githubusercontent.com/ControllerForever/cf-buttons-and-voice/main/steamos/assets/store-card.png"
+  }
+}

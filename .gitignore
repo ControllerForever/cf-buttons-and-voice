@@ -5,3 +5,5 @@ build/
 dist/
 __pycache__/
 *.pyc
+!steamos/build/
+steamos/build/build.log

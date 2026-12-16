@@ -1,0 +1,21 @@
+{
+  "name": "cf-voice",
+  "version": "0.1.0",
+  "description": "CF Voice: voice chat for WoW Forever on Steam Deck (Decky Loader plugin)",
+  "type": "module",
+  "scripts": {
+    "build": "rollup -c",
+    "watch": "rollup -c -w"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@decky/rollup": "^1.0.1",
+    "@decky/ui": "^4.7.2",
+    "@types/react": "18.3.3",
+    "rollup": "^4.22.5",
+    "typescript": "^5.6.2"
+  },
+  "dependencies": {
+    "@decky/api": "^1.1.2"
+  }
+}

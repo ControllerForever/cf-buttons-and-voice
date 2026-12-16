@@ -1,0 +1,4 @@
+steamos/**/*.sh text eol=lf
+steamos/**/*.py text eol=lf
+steamos/build/Dockerfile text eol=lf
+steamos/build/*.txt text eol=lf
