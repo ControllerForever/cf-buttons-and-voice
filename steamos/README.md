@@ -10,7 +10,7 @@ It's a [Decky Loader](https://decky.xyz) plugin. **Status: test version** - plea
 2. Back in Game Mode, open the Quick Access Menu (the **...** button) > **Decky** (plug icon) > gear icon.
 3. Turn on **Developer mode** (General). A **Developer** section appears.
 4. Developer > **Install Plugin from URL**, paste:
-   `https://github.com/ControllerForever/cf-buttons-and-voice/releases/latest/download/cf-voice.zip`
+   `https://github.com/ControllerForever/cf-buttons-and-voice/releases/download/deck-v0.1.0/cf-voice.zip`
    and press **Install**. (Or download `cf-voice.zip` and use **Install Plugin from ZIP File**.)
 5. Open **CF Voice** in the Decky list. The first time it downloads the Fast WoW model (about 300 MB) - wait for **Ready**.
 
