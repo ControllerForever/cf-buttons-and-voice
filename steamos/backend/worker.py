@@ -22,7 +22,6 @@ def log(text):
 
 def main():
     import cfvoice_service
-    svc = cfvoice_service.Service(log)
     out_lock = threading.Lock()
 
     def reply(obj):
@@ -30,7 +29,11 @@ def main():
             proto.write(json.dumps(obj) + "\n")
             proto.flush()
 
-    methods = {"get_status": svc.status, "set_config": svc.set_config, "start_capture": svc.start_capture}
+    # (events for the panel: a line typed, a language ready - main.py passes them to decky.emit)
+    svc = cfvoice_service.Service(log, emit=lambda event, *args: reply({"event": event, "args": list(args)}))
+    methods = {"get_status": svc.status, "set_config": svc.set_config, "start_capture": svc.start_capture,
+               "set_button": svc.set_button, "remove_button": svc.remove_button, "mic_test": svc.mic_test,
+               "try_it": svc.try_it}
     reply({"ready": True})
     svc.start()
     for line in sys.stdin:
@@ -50,7 +53,9 @@ def main():
 
 if __name__ == "__main__":
     if "--check" in sys.argv:
+        import deck_audio  # noqa: F401  (first: points sounddevice at the bundled PortAudio)
         import numpy, onnxruntime, tokenizers, sounddevice  # noqa: F401
+        import faster_whisper, ctranslate2, onnx_asr, moonshine_voice  # noqa: F401  (the other languages' engines)
         import cf_moonwow, cf_voice, cf_backbuttons_core, deck_input, deck_inject  # noqa: F401
         print("ok")
         sys.exit(0)

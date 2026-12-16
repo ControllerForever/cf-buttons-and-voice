@@ -4,7 +4,9 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import deck_input as d  # noqa: E402
+import cfvoice_service as svc  # noqa: E402
 
 
 def rep(*btn, l2=0, r2=0):
@@ -40,6 +42,31 @@ class Input(unittest.TestCase):
         self.assertEqual(c.update({"L4", "A"}), "down")
         self.assertEqual(c.update({"A"}), "up")
         self.assertIsNone(d.Combo([]).update({"A"}))
+
+
+class Settings(unittest.TestCase):
+    def test_old_settings_move_to_buttons(self):
+        old = {"combo": ["L1", "R1"], "channel": "target", "send": True}
+        new = svc.migrate(old)
+        self.assertEqual(new["buttons"], [{"combo": ["L1", "R1"], "channel": "target"}])
+        self.assertTrue(new["send"])
+        self.assertEqual(svc.migrate({"buttons": []})["buttons"], [])
+
+    def test_same_settings_as_windows(self):
+        for k in ("open_chat", "send", "close", "grace", "always", "sounds", "overlay", "wow_words", "custom_words",
+                  "mic", "language", "engine"):
+            self.assertIn(k, svc.DEFAULTS)
+        self.assertFalse(svc.DEFAULTS["send"])  # (as on Windows)
+
+    def test_biggest_combo_wins(self):
+        s = svc.Service.__new__(svc.Service)
+        s.cfg = {"enabled": True, "buttons": [{"combo": ["L1"]}, {"combo": ["L1", "R1"]}]}
+        s.capture, s.talking, pressed = None, None, []
+        s.combos = [d.Combo(["L1"]), d.Combo(["L1", "R1"])]
+        s.press = lambda i: (pressed.append(i), setattr(s, "talking", (i, "x", True)))
+        s.release = lambda: setattr(s, "talking", None)
+        s.on_held({"L1", "R1"})
+        self.assertEqual(pressed, [1])
 
 
 if __name__ == "__main__":

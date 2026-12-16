@@ -177,6 +177,9 @@ RANKING = {
     "ko": {"large-v3-turbo": (3.7, 8.01), "medium": (4.9, 3.11), "small": (5.8, 1.24)},
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
+# One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
+VERSION = "3.9"
+
 WAIT_COST = 2.0  # % errors a second of waiting is worth, for "recommended"
 
 

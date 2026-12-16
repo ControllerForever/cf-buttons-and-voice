@@ -21,6 +21,8 @@ PREROLL = 0.4   # seconds kept from before the press when always listening
 
 
 def models_dir():
+    if os.environ.get("CFV_MODELS_DIR"):  # (12-16: the Steam Deck plugin keeps them in ~/.cache/cf-voice)
+        return os.environ["CFV_MODELS_DIR"]
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.path.join(base, "CFBackButtons", "models")
 
@@ -148,6 +150,10 @@ def beep(kind):
     def work():
         try:
             import winsound
+        except ImportError:
+            _tones(kind)  # (Steam Deck: no winsound)
+            return
+        try:
             if kind == "start":
                 winsound.Beep(880, 60)
             elif kind == "ready":
@@ -159,6 +165,23 @@ def beep(kind):
         except Exception:
             pass
     threading.Thread(target=work, daemon=True).start()
+
+
+def _tones(kind):
+    """beep() where there is no winsound (Linux / Steam Deck): short sine notes."""
+    try:
+        import numpy as np
+        import sounddevice as sd
+        notes = {"start": [(880, 0.06)], "ready": [(523, 0.07), (659, 0.07), (784, 0.07)]}.get(kind, [(660, 0.06)])
+        rate = 48000
+        parts = []
+        for hz, secs in notes:
+            t = np.arange(int(rate * secs)) / rate
+            fade = np.minimum(1, np.minimum(t, secs - t) / 0.008)
+            parts.append((0.25 * np.sin(2 * np.pi * hz * t) * fade).astype(np.float32))
+        sd.play(np.concatenate(parts), rate, blocking=True)
+    except Exception:
+        pass
 
 
 def finish_why(raw, prompt=None, hotwords=None, wow_words=True, custom=(), lang="en"):
@@ -585,7 +608,11 @@ class Voice:
 
         info = sd.query_devices(device if device is not None else sd.default.device[0])
         self.rate = int(info.get("default_samplerate") or RATE)
-        stream = sd.InputStream(samplerate=self.rate, channels=1, dtype="float32", device=device, callback=callback)
+        try:
+            stream = sd.InputStream(samplerate=self.rate, channels=1, dtype="float32", device=device, callback=callback)
+        except Exception:
+            # (12-16: some mics open in stereo only - the first channel is kept)
+            stream = sd.InputStream(samplerate=self.rate, channels=2, dtype="float32", device=device, callback=callback)
         stream.start()
         return stream
 

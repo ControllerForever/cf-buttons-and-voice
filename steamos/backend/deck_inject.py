@@ -60,29 +60,44 @@ def _set_clip(user, data, seconds=3600):
         raise RuntimeError("couldn't take the clipboard")
 
 
-def say(line, send=True, close=False, log=print):
-    """Opens chat, pastes `line`, and sends it (or leaves it to check)."""
+def _user():
     user = deck_session.session_user()
     if not user:
         raise RuntimeError("no player session found")
     if not deck_session.game_display(user[0]):
         raise RuntimeError("no game display found")
+    return user
+
+
+def keys(*actions):
+    """Presses keys in the game: "enter", "escape", "paste"."""
+    _keys(_user(), *actions)
+
+
+def paste(line, log=print):
+    """Puts `line` in the open chat box (clipboard + Ctrl+V); the old clipboard comes back after."""
+    user = _user()
     if any(ord(c) < 32 for c in line):
         raise ValueError("control characters in the line")
     old = _get_clip(user)
     payload = line.encode("utf-8")
     _set_clip(user, payload)
-    _keys(user, "enter")
-    time.sleep(0.1)  # (chat box open before the paste)
     _keys(user, "paste")
-    time.sleep(0.3)
-    if send:
-        _keys(user, "enter")
-        if close:
-            time.sleep(0.12)
-            _keys(user, "escape")
+    time.sleep(0.3)  # (Proton reads the clipboard a moment after Ctrl+V)
     if old is not None:
         cur = _get_clip(user)
         if cur == payload:
             _set_clip(user, old)
-    log("typed a line (%d chars, sent: %s)" % (len(line), send))
+    log("pasted a line (%d chars)" % len(line))
+
+
+def say(line, send=True, close=False, log=print):
+    """Opens chat, pastes `line`, and sends it (or leaves it to check)."""
+    keys("enter")
+    time.sleep(0.1)  # (chat box open before the paste)
+    paste(line, log)
+    if send:
+        keys("enter")
+        if close:
+            time.sleep(0.12)
+            keys("escape")

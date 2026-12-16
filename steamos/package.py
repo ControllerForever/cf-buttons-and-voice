@@ -16,7 +16,26 @@ SHARED = ["cf_moonwow.py", "cf_voice.py", "cf_backbuttons_core.py", "wow_vocab.p
 NAME = "cf-voice"
 
 
+def sync_version():
+    """The plugin's version = the Windows app's (cf_backbuttons_core.VERSION): both update together."""
+    import json
+    import re
+    src = open(os.path.join(APP, "cf_backbuttons_core.py"), encoding="utf-8").read()
+    ver = re.search(r'^VERSION = "([^"]+)"', src, re.M).group(1)
+    path = os.path.join(HERE, "package.json")
+    data = json.load(open(path, encoding="utf-8"))
+    full = ver if ver.count(".") >= 2 else ver + ".0"
+    if data.get("version") != full:
+        data["version"] = full
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+    return ver
+
+
 def main(runtime):
+    ver = sync_version()
+    print("CF Voice", ver)
     dist = os.path.join(HERE, "dist", "index.js")
     if not os.path.exists(dist):
         sys.exit("build the panel first: npm run build")

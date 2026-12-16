@@ -51,6 +51,9 @@ class Plugin:
                     msg = json.loads(line)
                 except ValueError:
                     continue
+                if msg.get("event"):
+                    asyncio.run_coroutine_threadsafe(decky.emit(msg["event"], *msg.get("args", [])), loop)
+                    continue
                 if msg.get("ready"):
                     loop.call_soon_threadsafe(lambda: ready.done() or ready.set_result(True))
                     continue
@@ -92,8 +95,20 @@ class Plugin:
     async def set_config(self, key, value):
         return await self._call("set_config", key, value)
 
-    async def start_capture(self):
-        return await self._call("start_capture")
+    async def start_capture(self, index=None):
+        return await self._call("start_capture", index)
+
+    async def set_button(self, index, channel):
+        return await self._call("set_button", index, channel)
+
+    async def remove_button(self, index):
+        return await self._call("remove_button", index)
+
+    async def mic_test(self):
+        return await self._call("mic_test")
+
+    async def try_it(self):
+        return await self._call("try_it")
 
     async def _unload(self):
         p = self.proc

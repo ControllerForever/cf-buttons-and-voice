@@ -3,19 +3,30 @@ import {
   DropdownItem,
   PanelSection,
   PanelSectionRow,
+  TextField,
   ToggleField,
   staticClasses,
 } from "@decky/ui";
-import { callable, definePlugin, toaster } from "@decky/api";
+import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { useEffect, useState } from "react";
 
+// The same settings as the Windows app (CF Buttons and Voice); both update together.
+type TalkButton = { combo: string[]; channel: string };
 type Config = {
   enabled: boolean;
-  combo: string[];
-  channel: string;
+  buttons: TalkButton[];
+  language: string;
+  engine: string;
+  open_chat: boolean;
   send: boolean;
   close: boolean;
+  grace: number;
+  always: boolean;
+  sounds: boolean;
+  overlay: boolean;
   wow_words: boolean;
+  custom_words: string[];
+  mic: string;
 };
 type Status = {
   state: string;
@@ -24,23 +35,39 @@ type Status = {
   line: string;
   controller: boolean;
   config: Config;
+  version: string;
   channels: [string, string][];
+  languages: [string, string, string][];
+  engines: [string, string][];
+  best: string;
+  graces: number[];
+  mics: string[];
+  engine_now: string;
 };
 type Reply<T> = { result?: T; error?: string };
 
 const getStatus = callable<[], Reply<Status>>("get_status");
 const setConfig = callable<[key: string, value: unknown], Reply<boolean>>("set_config");
-const startCapture = callable<[], Reply<boolean>>("start_capture");
+const startCapture = callable<[index: number | null], Reply<boolean>>("start_capture");
+const setButton = callable<[index: number, channel: string], Reply<boolean>>("set_button");
+const removeButton = callable<[index: number], Reply<boolean>>("remove_button");
+const micTest = callable<[], Reply<boolean>>("mic_test");
+const tryIt = callable<[], Reply<boolean>>("try_it");
 
 const STATE_TEXT: Record<string, string> = {
   starting: "Starting...",
-  downloading: "Downloading",
-  loading: "Loading...",
+  loading: "Getting the speech engine ready...",
   ready: "Ready",
   listening: "Listening...",
   thinking: "Turning it into text...",
   capture: "Waiting for your button...",
   error: "Problem",
+};
+const STATE_COLOR: Record<string, string> = {
+  ready: "#5fd38d",
+  listening: "#6cbaff",
+  thinking: "#d9b25a",
+  error: "#ff6b5b",
 };
 
 function useStatus(ms: number) {
@@ -70,16 +97,23 @@ function useStatus(ms: number) {
   return { status, error, setStatus };
 }
 
+const small = { fontSize: "11px", opacity: 0.65, lineHeight: "15px" };
+
 function Content() {
   const { status, error, setStatus } = useStatus(500);
+  const [words, setWords] = useState<string | null>(null);
   const cfg = status?.config;
 
   const change = async (key: keyof Config, value: unknown) => {
     if (status) setStatus({ ...status, config: { ...status.config, [key]: value } as Config });
     await setConfig(key, value);
   };
+  const capture = async (index: number | null) => {
+    await startCapture(index);
+    toaster.toast({ title: "CF Voice", body: "Close this menu, hold your talk button(s), then let go." });
+  };
 
-  if (!status) {
+  if (!status || !cfg) {
     return (
       <PanelSection title="CF Voice">
         <PanelSectionRow>
@@ -89,80 +123,191 @@ function Content() {
     );
   }
 
-  const stateText = STATE_TEXT[status.state] || status.state;
+  const langName = status.languages.find((l) => l[0] === cfg.language)?.[1] || cfg.language;
   return (
     <>
-      <PanelSection title="CF Voice">
+      <PanelSection title={"CF Voice " + status.version}>
         <PanelSectionRow>
           <ToggleField
             label="Voice chat"
             description="Hold your talk button, speak, let go - the words go into WoW chat."
-            checked={!!cfg?.enabled}
+            checked={!!cfg.enabled}
             onChange={(v) => change("enabled", v)}
           />
         </PanelSectionRow>
         <PanelSectionRow>
           <div style={{ fontSize: "13px", lineHeight: "18px" }}>
-            <b>{stateText}</b>
+            <b style={{ color: STATE_COLOR[status.state] || undefined }}>{STATE_TEXT[status.state] || status.state}</b>
             {status.message ? <div style={{ opacity: 0.75 }}>{status.message}</div> : null}
             {!status.controller ? <div style={{ color: "#ffb05a" }}>Steam Deck controller not found</div> : null}
-            {status.heard ? (
-              <div style={{ marginTop: 6, color: "#6cbaff" }}>Heard: "{status.heard}"</div>
-            ) : null}
+            {status.heard ? <div style={{ marginTop: 6, color: "#6cbaff" }}>Heard: "{status.heard}"</div> : null}
           </div>
         </PanelSectionRow>
       </PanelSection>
 
-      <PanelSection title="Talk button">
+      <PanelSection title="Language">
         <PanelSectionRow>
-          <ButtonItem
-            layout="below"
-            description={"Now: " + (cfg?.combo?.length ? cfg.combo.join(" + ") : "none")}
-            onClick={async () => {
-              await startCapture();
-              toaster.toast({ title: "CF Voice", body: "Close this menu, hold your talk button(s), then let go." });
-            }}
-          >
-            Set talk button
-          </ButtonItem>
+          <DropdownItem
+            label="I speak"
+            rgOptions={status.languages.map(([data, name, hello]) => ({ data, label: `${name}  ·  ${hello}` }))}
+            selectedOption={cfg.language}
+            onChange={(o) => change("language", o.data)}
+          />
         </PanelSectionRow>
         <PanelSectionRow>
           <DropdownItem
-            label="Speaks to"
-            rgOptions={status.channels.map(([data, label]) => ({ data, label }))}
-            selectedOption={cfg?.channel}
-            onChange={(o) => change("channel", o.data)}
+            label="Speech engine"
+            description="Best first. Times were measured on a PC: a Deck takes a bit longer."
+            rgOptions={status.engines.map(([data, label]) => ({ data, label }))}
+            selectedOption={cfg.engine}
+            onChange={(o) => change("engine", o.data)}
           />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" description={`Say something in ${langName} and see what it hears.`} onClick={() => tryIt()}>
+            Try it
+          </ButtonItem>
+        </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Talk buttons">
+        {cfg.buttons.map((b, i) => (
+          <div key={i}>
+            <PanelSectionRow>
+              <DropdownItem
+                label={b.combo.join(" + ") || "(no button)"}
+                description="Speaks to"
+                rgOptions={status.channels.map(([data, label]) => ({ data, label }))}
+                selectedOption={b.channel}
+                onChange={async (o) => {
+                  const buttons = cfg.buttons.map((x, k) => (k === i ? { ...x, channel: o.data } : x));
+                  setStatus({ ...status, config: { ...cfg, buttons } });
+                  await setButton(i, o.data);
+                }}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <ButtonItem layout="inline" label="" onClick={() => capture(i)}>
+                Change button
+              </ButtonItem>
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <ButtonItem layout="inline" label="" onClick={() => removeButton(i)}>
+                Remove
+              </ButtonItem>
+            </PanelSectionRow>
+          </div>
+        ))}
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            description="A back button (L4 / R4 / L5 / R5) or a combo like L1 + R1. In Steam Input, leave it unbound."
+            onClick={() => capture(null)}
+          >
+            + Add talk button
+          </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
 
       <PanelSection title="Sending">
         <PanelSectionRow>
+          <ToggleField label="Open chat when I press it" checked={!!cfg.open_chat} onChange={(v) => change("open_chat", v)} />
+        </PanelSectionRow>
+        <PanelSectionRow>
           <ToggleField
             label="Send it when I let go"
-            description="Off: the line waits in chat until you press Enter."
-            checked={!!cfg?.send}
+            description="Off: the line waits in chat until you send it."
+            checked={!!cfg.send}
             onChange={(v) => change("send", v)}
           />
         </PanelSectionRow>
+        {cfg.send ? (
+          <>
+            <PanelSectionRow>
+              <DropdownItem
+                label="Wait before sending"
+                description="Tap your talk button in that time to throw the line away."
+                rgOptions={status.graces.map((g) => ({ data: g, label: `${g} s` }))}
+                selectedOption={cfg.grace}
+                onChange={(o) => change("grace", o.data)}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <ToggleField label="Close chat after sending" checked={!!cfg.close} onChange={(v) => change("close", v)} />
+            </PanelSectionRow>
+          </>
+        ) : null}
+      </PanelSection>
+
+      <PanelSection title="Listening">
         <PanelSectionRow>
-          <ToggleField label="Close chat after sending" checked={!!cfg?.close} onChange={(v) => change("close", v)} />
+          <ToggleField
+            label="Always listening"
+            description="Wired / USB mic: catches the first word."
+            checked={!!cfg.always}
+            onChange={(v) => change("always", v)}
+          />
         </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField label="Sound cues" checked={!!cfg.sounds} onChange={(v) => change("sounds", v)} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Show the words on screen"
+            description="A Steam notification with each line."
+            checked={!!cfg.overlay}
+            onChange={(v) => change("overlay", v)}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <DropdownItem
+            label="Microphone"
+            rgOptions={[{ data: "", label: "System default" }, ...status.mics.map((m) => ({ data: m, label: m }))]}
+            selectedOption={cfg.mic || ""}
+            onChange={(o) => change("mic", o.data)}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" description="Records 3 s and says how loud it came in." onClick={() => micTest()}>
+            Test microphone
+          </ButtonItem>
+        </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Words">
         <PanelSectionRow>
           <ToggleField
             label="WoW words"
             description="Zones, spells, LFG / OOM... spelt the game's way."
-            checked={!!cfg?.wow_words}
+            checked={!!cfg.wow_words}
             onChange={(v) => change("wow_words", v)}
           />
         </PanelSectionRow>
+        {cfg.wow_words ? (
+          <PanelSectionRow>
+            <TextField
+              label="Your own words"
+              description="Your characters, guild, friends - commas between."
+              value={words ?? (cfg.custom_words || []).join(", ")}
+              onChange={(e) => setWords(e.target.value)}
+              onBlur={() => {
+                if (words === null) return;
+                change(
+                  "custom_words",
+                  words.split(",").map((w) => w.trim()).filter((w) => w),
+                );
+                setWords(null);
+              }}
+            />
+          </PanelSectionRow>
+        ) : null}
       </PanelSection>
 
       <PanelSection>
         <PanelSectionRow>
-          <div style={{ fontSize: "11px", opacity: 0.6 }}>
-            Say the channel first: "party ready", "whisper on my way". Say "cancel" to throw a line away. Speech is
-            turned into text on your Deck.
+          <div style={small}>
+            Say the channel first: "party ready", "whisper on my way". Say "cancel" to throw a line away. Speech is turned
+            into text on your Deck - nothing you say leaves it.
           </div>
         </PanelSectionRow>
       </PanelSection>
@@ -180,11 +325,22 @@ function MicIcon() {
 }
 
 export default definePlugin(() => {
+  // (lines typed and a new language ready show as Steam notifications, also with the menu closed)
+  const onLine = addEventListener<[string]>("cfv_line", (text) => {
+    toaster.toast({ title: "CF Voice", body: text });
+  });
+  const onLang = addEventListener<[string, string, string]>("cfv_lang", (name, hello, sample) => {
+    toaster.toast({ title: `${hello}! ${name} is ready`, body: sample ? `Try: "${sample}"` : "Hold your talk button and speak." });
+  });
   return {
     name: "CF Voice",
     titleView: <div className={staticClasses.Title}>CF Voice</div>,
     content: <Content />,
     icon: <MicIcon />,
     alwaysRender: true,
+    onDismount() {
+      removeEventListener("cfv_line", onLine);
+      removeEventListener("cfv_lang", onLang);
+    },
   };
 });

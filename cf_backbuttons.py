@@ -23,7 +23,7 @@ os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 import cf_backbuttons_core as core
 
 APP_NAME = "CF Buttons and Voice"
-VERSION = "3.8"
+VERSION = core.VERSION  # (shared with the Steam Deck plugin)
 
 
 class Pads(threading.Thread):

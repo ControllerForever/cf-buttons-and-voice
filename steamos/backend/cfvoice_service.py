@@ -1,11 +1,16 @@
 """CF Voice for SteamOS: hold a button, speak, let go - the words go into WoW chat.
 
-Runs in the plugin's own Python (see worker.py). Settings in
-$DECKY_SETTINGS_DIR/cf_voice.json; the Fast WoW model in
-$DECKY_USER_HOME/.cache/cf-voice/moonshine-wow (downloaded once).
+Runs in the plugin's own Python (see worker.py). It uses the Windows app's own
+voice code (cf_voice.Voice: the same engines, languages, WoW words, always
+listening) so both work the same way; only the buttons (deck_input) and the
+typing (deck_inject) are the Deck's own.
+
+Settings in $DECKY_SETTINGS_DIR/cf_voice.json; models in
+$DECKY_USER_HOME/.cache/cf-voice (downloaded once each).
 """
 import json
 import os
+import queue
 import threading
 import time
 
@@ -13,28 +18,43 @@ import deck_session
 
 SETTINGS_DIR = os.environ.get("DECKY_SETTINGS_DIR") or os.path.expanduser("~/.config/cf-voice")
 HOME = os.environ.get("DECKY_USER_HOME") or os.path.expanduser("~")
-MODEL_DIR = os.path.join(HOME, ".cache", "cf-voice", "moonshine-wow")
-SHORTEST = 0.3
+MODELS = os.path.join(HOME, ".cache", "cf-voice")
+os.environ.setdefault("CFV_MODELS_DIR", MODELS)
+os.environ.setdefault("CF_TALK_LOG", os.path.join(SETTINGS_DIR, "talk_log.txt"))
+os.environ.setdefault("CF_HEARD_LOG", os.path.join(SETTINGS_DIR, "heard.log"))
 
-CHANNELS = [("group", "Group (auto)"), ("target", "Whisper target"), ("say", "Say"), ("party", "Party"),
-            ("raid", "Raid"), ("guild", "Guild"), ("instance", "Instance"), ("yell", "Yell"),
-            ("reply", "Reply"), ("general", "General"), ("default", "Chat's own channel")]
-DEFAULTS = {"enabled": True, "combo": ["L4"], "channel": "group", "send": True, "close": False,
-            "wow_words": True, "custom_words": [], "threads": 3, "sounds": True}
+import cf_backbuttons_core as core  # noqa: E402
+
+GRACES = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5]
+# (the same names and defaults as the Windows app's talk_* settings)
+DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}], "language": "en", "engine": "",
+            "open_chat": True, "send": False, "close": False, "grace": 2, "always": False, "sounds": True,
+            "overlay": True, "wow_words": True, "custom_words": [], "mic": ""}
+
+
+def migrate(data):
+    """(pure) Settings from the 0.1 test version: one combo + channel -> the buttons list."""
+    out = dict(data)
+    if "buttons" not in out and out.get("combo"):
+        out["buttons"] = [{"combo": list(out["combo"]), "channel": out.get("channel", "group")}]
+    return out
 
 
 class Service:
-    def __init__(self, log=print):
+    def __init__(self, log=print, emit=None):
         self.log = log
-        self.cfg = dict(DEFAULTS)
+        self.emit = emit or (lambda event, *args: None)
+        self.cfg = json.loads(json.dumps(DEFAULTS))
         self.state, self.message, self.last_heard, self.last_line = "starting", "", "", ""
-        self.engine = None
-        self.recorder = None
+        self.voice = None
         self.reader = None
-        self.combo = None
-        self.capture = None  # (deadline, best set) while learning a button combo
-        self.pressed_at = 0
-        self.busy = threading.Lock()
+        self.combos = []
+        self.talking = None      # (index, channel) of the talk button held
+        self.capture = None      # (index or None for a new one, best set) while learning a button
+        self.pending = None      # a line waiting its "Wait before sending"
+        self.cancel_until = 0
+        self.announce = None     # a language just picked: greet it once it's ready
+        self.typer = queue.Queue()
         self.load()
 
     # ---- settings
@@ -44,12 +64,16 @@ class Service:
     def load(self):
         try:
             with open(self.path(), encoding="utf-8") as f:
-                data = json.load(f)
+                data = migrate(json.load(f))
             for k in DEFAULTS:
                 if k in data:
                     self.cfg[k] = data[k]
         except Exception:
             pass
+        if self.cfg["language"] not in core.LANGUAGE_NAME:
+            self.cfg["language"] = "en"
+        if self.cfg["engine"] not in core.engines_for(self.cfg["language"]):
+            self.cfg["engine"] = core.best_engine(self.cfg["language"])
 
     def save(self):
         os.makedirs(SETTINGS_DIR, exist_ok=True)
@@ -63,79 +87,204 @@ class Service:
         user = deck_session.session_user()
         if user:
             os.environ.update(deck_session.audio_env(user[0]))
+        import deck_audio  # noqa: F401  (points sounddevice at the bundled PortAudio)
+        import cf_voice
         import deck_input
-        self.combo = deck_input.Combo(self.cfg["combo"])
+        self.cf_voice, self.deck_input = cf_voice, deck_input
+        self.voice = cf_voice.Voice(self.on_voice_status, lambda text, took: None)
+        self.voice.set_language(self.cfg["language"])
+        self.voice.set_words(self.cfg["wow_words"], self.cfg["custom_words"])
+        self.voice.load(self.cfg["engine"])
+        if self.cfg["always"]:
+            self.voice.set_always(True, self.cfg["mic"] or None)
+        self.rebuild_combos()
         self.reader = deck_input.DeckReader(self.on_held, self.log)
         self.reader.start()
-        threading.Thread(target=self.load_engine, daemon=True).start()
+        threading.Thread(target=self.type_loop, daemon=True).start()
+        threading.Thread(target=self.watch, daemon=True).start()
 
     def stop(self):
         if self.reader:
             self.reader.stop()
-        if self.recorder:
+        if self.voice:
             try:
-                self.recorder.stop()
+                self.voice.set_always(False)
             except Exception:
                 pass
 
-    def set_state(self, state, message=""):
-        self.state, self.message = state, message
-        if message:
-            self.log("%s: %s" % (state, message))
+    def rebuild_combos(self):
+        self.combos = [self.deck_input.Combo(b.get("combo")) for b in self.cfg["buttons"]]
 
-    def load_engine(self):
-        try:
-            import cf_moonwow
-            if not cf_moonwow.model_ready(MODEL_DIR):
-                self.set_state("downloading", "Getting the Fast WoW model (about 300 MB, once)...")
-                cf_moonwow.download_model(MODEL_DIR, report=lambda m: self.set_state("downloading", m.replace("Speech engine: ", "")))
-            self.set_state("loading", "Loading the speech engine...")
-            self.engine = cf_moonwow.WholeLine(MODEL_DIR, threads=int(self.cfg.get("threads") or 3))
-            self.engine.transcribe(__import__("numpy").zeros(16000, "float32") + 1e-3)  # (warm up)
-        except Exception as err:
-            self.set_state("error", "Speech engine didn't load: %s" % (err,))
-            return
-        try:
-            import deck_audio
-            self.recorder = deck_audio.Recorder(self.log)
-        except Exception as err:
-            self.set_state("error", "Microphone didn't load: %s" % (err,))
-            return
-        self.set_state("ready", "")
+    def set_state(self, state, message=None):
+        self.state = state
+        if message is not None:
+            self.message = message
+            if message:
+                self.log("%s: %s" % (state, message))
+
+    def on_voice_status(self, text):
+        self.message = text.replace("Speech engine: ", "")
+        self.log(text)
+
+    def watch(self):
+        """The engine's state -> ours; a language just picked is greeted once it's ready."""
+        while True:
+            time.sleep(0.3)
+            v = self.voice
+            if v is None:
+                continue
+            if self.state in ("starting", "loading", "ready", "error"):
+                if v.loading:
+                    self.state = "loading"
+                elif v.model is not None:
+                    if self.state != "ready":
+                        self.state = "ready"
+                elif self.state == "loading":
+                    self.state = "error"
+            if self.announce and v.model is not None and not v.loading and v.model_lang == self.announce:
+                lang, self.announce = self.announce, None
+                hello, sample, _color = core.LANG_INFO.get(lang, ("Hello", "", ""))
+                if self.cfg["sounds"]:
+                    self.cf_voice.beep("ready")
+                self.emit("cfv_lang", core.LANGUAGE_NAME.get(lang, lang), hello, sample)
+
+    def ready(self):
+        return self.voice is not None and self.voice.model is not None and not self.voice.loading
+
+    # ---- typing, in order, off the controller's thread
+    def type_loop(self):
+        import deck_inject
+        while True:
+            job = self.typer.get()
+            try:
+                kind, arg = job
+                if kind == "keys":
+                    deck_inject.keys(*arg)
+                elif kind == "paste":
+                    deck_inject.paste(arg, self.log)
+                elif kind == "sleep":
+                    time.sleep(arg)
+                elif kind == "call":
+                    arg()
+            except Exception as err:
+                self.set_state("error", "Couldn't type it: %s" % (err,))
+
+    def do(self, *jobs):
+        for job in jobs:
+            self.typer.put(job)
+
+    def show(self, text):
+        if self.cfg["overlay"]:
+            self.emit("cfv_line", text)
 
     # ---- buttons
     def on_held(self, held):
         if self.capture is not None:
-            deadline, best = self.capture
+            index, best = self.capture
             if held and len(held) >= len(best):
-                self.capture = (deadline, set(held))
+                self.capture = (index, set(held))
             elif not held and best:
-                self.cfg["combo"] = sorted(best)
-                self.combo.buttons, self.combo.active = set(best), False
                 self.capture = None
+                combo = sorted(best)
+                if index is None or index >= len(self.cfg["buttons"]):
+                    self.cfg["buttons"].append({"combo": combo, "channel": "group"})
+                else:
+                    self.cfg["buttons"][index]["combo"] = combo
+                self.rebuild_combos()
                 self.save()
-                self.set_state("ready" if self.engine else self.state, "Talk button: %s" % " + ".join(sorted(best)))
+                self.set_state("ready" if self.ready() else "loading", "Talk button: %s" % " + ".join(combo))
             return
-        if not self.cfg.get("enabled") or self.engine is None or self.recorder is None:
+        edges = [c.update(held) for c in self.combos]
+        if not self.cfg["enabled"]:
             return
-        edge = self.combo.update(held)
-        if edge == "down":
-            self.pressed_at = time.time()
-            if self.recorder.start():
-                self.set_state("listening")
-            else:
-                self.set_state("error", "The microphone didn't start")
-        elif edge == "up":
-            audio = self.recorder.stop()
-            held_for = time.time() - self.pressed_at
-            if held_for < SHORTEST or audio.size < 16000 * SHORTEST:
-                self.set_state("ready")
-                return
-            threading.Thread(target=self.hear, args=(audio,), daemon=True).start()
+        if self.talking is None:
+            # (the biggest combo wins: L1 + R1 over L1 alone)
+            downs = [i for i, e in enumerate(edges) if e == "down"]
+            if downs:
+                i = max(downs, key=lambda k: len(self.combos[k].buttons))
+                self.press(i)
+        elif edges[self.talking[0]] == "up":
+            self.release()
 
-    def start_capture(self):
-        """Learn a new talk button: hold the button(s), then let go (20 s)."""
-        self.capture = (time.time() + 20, set())
+    def press(self, index):
+        cfg = self.cfg
+        channel = cfg["buttons"][index].get("channel", "group")
+        if self.pending is not None:
+            # (a tap while a line waits to be sent: the line is thrown away)
+            timer, self.pending = self.pending, None
+            timer.cancel()
+            self.do(("keys", ("escape",)))
+            self.show("(cancelled)")
+            self.cancel_until = time.time() + 1.0
+            self.talking = (index, channel, False)
+            return
+        started = self.voice.start(cfg["mic"] or None)
+        self.talking = (index, channel, started)
+        if started:
+            if cfg["open_chat"]:
+                self.do(("keys", ("enter",)))
+            if cfg["sounds"]:
+                self.cf_voice.beep("start")
+            self.set_state("listening", core.CHANNEL_LABEL.get(channel, channel))
+        else:
+            self.set_state("error", "The microphone didn't start")
+
+    def release(self):
+        index, channel, started = self.talking
+        self.talking = None
+        if not started or time.time() < self.cancel_until:
+            return
+        cfg = dict(self.cfg)
+        self.set_state("thinking", "")
+        t = time.time()
+
+        def type_text(text):
+            took = time.time() - t
+            self.last_heard = text or "(nothing)"
+            line = core.route_text(text, channel, cfg["language"]) if text else None
+            if not line:
+                if cfg["open_chat"]:
+                    self.do(("keys", ("escape",)))
+                self.show("(nothing)" if not text else "(cancelled)")
+                self.set_state("ready", "Heard nothing to type" if not text else "Cancelled")
+                return
+            self.last_line = line
+            grace = float(cfg["grace"] or 0) if cfg["send"] else 0
+            if not cfg["open_chat"]:
+                self.do(("paste", line))
+            else:
+                self.do(("sleep", 0.1), ("paste", line))
+            if grace > 0:
+                self.show("%s   (sending in %g s - tap to cancel)" % (line, grace))
+
+                def go():
+                    self.pending = None
+                    self.do(("keys", ("enter",)))
+                    if cfg["close"]:
+                        self.do(("sleep", 0.12), ("keys", ("escape",)))
+                    if cfg["sounds"]:
+                        self.cf_voice.beep("done")
+                    self.show(line)
+
+                timer = threading.Timer(grace, go)
+                timer.daemon = True
+                self.pending = timer
+                timer.start()
+            else:
+                if cfg["send"]:
+                    self.do(("keys", ("enter",)))
+                    if cfg["close"]:
+                        self.do(("sleep", 0.12), ("keys", ("escape",)))
+                if cfg["sounds"]:
+                    self.cf_voice.beep("done")
+                self.show(line)
+            self.set_state("ready", "Heard in %.2f s" % took)
+
+        self.voice.stop(type_text)
+
+    def start_capture(self, index=None):
+        """Learn a talk button (index: replace that one; None: a new one): hold it, then let go (20 s)."""
+        self.capture = (index, set())
         self.set_state("capture", "Hold the button (or buttons) to talk with, then let go")
         t = threading.Timer(20, self._capture_timeout)
         t.daemon = True  # (never keeps the worker alive on unload)
@@ -145,42 +294,81 @@ class Service:
     def _capture_timeout(self):
         if self.capture is not None:
             self.capture = None
-            self.set_state("ready" if self.engine else self.state, "No button came in")
+            self.set_state("ready" if self.ready() else "loading", "No button came in")
 
-    # ---- words
-    def hear(self, audio):
-        with self.busy:
-            self.set_state("thinking")
-            t = time.time()
-            try:
-                import cf_voice
-                import cf_backbuttons_core as core
-                raw = self.engine.transcribe(audio)
-                text = cf_voice.finish(raw, None, None, bool(self.cfg.get("wow_words", True)),
-                                       tuple(self.cfg.get("custom_words") or ()))
-                self.last_heard = text or "(nothing)"
-                line = core.route_text(text, self.cfg.get("channel", "group")) if text else None
-                took = time.time() - t
-                if not line:
-                    self.set_state("ready", "Heard nothing to type" if not text else "Cancelled")
-                    return
-                import deck_inject
-                deck_inject.say(line, send=bool(self.cfg.get("send", True)), close=bool(self.cfg.get("close")), log=self.log)
-                self.last_line = line
-                self.set_state("ready", "Typed in %.2f s" % took)
-            except Exception as err:
-                self.set_state("error", "Couldn't type it: %s" % (err,))
+    def set_button(self, index, channel):
+        if 0 <= index < len(self.cfg["buttons"]) and channel in core.CHANNEL_LABEL:
+            self.cfg["buttons"][index]["channel"] = channel
+            self.save()
+            return True
+        return False
+
+    def remove_button(self, index):
+        if 0 <= index < len(self.cfg["buttons"]):
+            del self.cfg["buttons"][index]
+            self.rebuild_combos()
+            self.save()
+            return True
+        return False
+
+    # ---- tests
+    def mic_test(self):
+        self.cf_voice.mic_test(self.cfg["mic"] or None, 3, lambda text: self.set_state(self.state, text))
+        return True
+
+    def try_it(self):
+        """The language's Try it: 3 s from the mic -> what the engine heard."""
+        self.set_state(self.state, "Say something in %s (3 s)..." % core.LANGUAGE_NAME.get(self.cfg["language"], ""))
+
+        def done(text, err):
+            msg = ("Try it: %s" % err) if err else ('Heard: "%s"' % text if text else "Heard nothing")
+            self.set_state(self.state, msg)
+            if text:
+                self.last_heard = text
+                self.emit("cfv_line", text)
+
+        self.cf_voice.try_phrase(self.voice, self.cfg["mic"] or None, 3, None, done)
+        return True
 
     # ---- for the panel
     def status(self):
+        lang = self.cfg["language"]
+        mics = []
+        try:
+            mics = [name for _i, name in self.cf_voice.microphones()] if self.voice else []
+        except Exception:
+            pass
         return {"state": self.state, "message": self.message, "heard": self.last_heard, "line": self.last_line,
-                "controller": bool(self.reader and self.reader.path), "config": self.cfg, "channels": CHANNELS}
+                "controller": bool(self.reader and self.reader.path), "config": self.cfg, "version": core.VERSION,
+                "channels": [[k, label] for k, label, _p in core.CHANNELS],
+                "languages": [[code, name, core.LANG_INFO.get(code, ("", "", ""))[0]] for code, name in core.LANGUAGES],
+                "engines": [[e, core.engine_label(lang, e)] for e in core.ranked_engines(lang)],
+                "best": core.best_engine(lang), "graces": GRACES, "mics": mics,
+                "engine_now": self.voice.model_name if self.voice and self.voice.model else ""}
 
     def set_config(self, key, value):
-        if key not in DEFAULTS:
+        if key not in DEFAULTS or key == "buttons":
             return False
         self.cfg[key] = value
-        if key == "combo" and self.combo:
-            self.combo.buttons, self.combo.active = set(value or ()), False
+        v = self.voice
+        if key == "language":
+            if value not in core.LANGUAGE_NAME:
+                return False
+            self.cfg["engine"] = core.best_engine(value)
+            if v:
+                v.set_language(value)
+                v.load(self.cfg["engine"])
+                self.announce = value
+                self.state = "loading"
+        elif key == "engine":
+            if value not in core.engines_for(self.cfg["language"]):
+                return False
+            if v:
+                v.load(value)
+                self.state = "loading"
+        elif key in ("wow_words", "custom_words") and v:
+            v.set_words(self.cfg["wow_words"], self.cfg["custom_words"])
+        elif key in ("always", "mic") and v:
+            v.set_always(bool(self.cfg["always"]), self.cfg["mic"] or None)
         self.save()
         return True
