@@ -38,6 +38,22 @@ class Core(unittest.TestCase):
         back = core.load_config(path)
         self.assertEqual(core.is_talk(back, core.KEYBOARD, 0x83)["label"], "F20", "kept on reload")
 
+    def test_any_key_can_talk(self):
+        """(12-16, Italian in #cf-voice: wanted a numpad key, the app only took
+        F keys) any keyboard key or mouse side button can be a talk button;
+        keys that type are held back from the game, F keys aren't."""
+        self.assertEqual(core.key_name(0x65), "Numpad 5")
+        self.assertEqual(core.key_name(0x05), "Mouse 4")
+        self.assertNotIn(0x01, core.TALK_KEYS, "left mouse never")
+        self.assertNotIn(0x1B, core.TALK_KEYS, "Escape never")
+        self.assertTrue(core.key_is_swallowed(0x65))
+        self.assertFalse(core.key_is_swallowed(0x74), "F5 may be a CF back button")
+        self.assertFalse(core.key_is_swallowed(0x05))
+        self.assertTrue(core.key_is_spare(0x7C) and core.key_is_spare(0x06) and not core.key_is_spare(0x41))
+        config = {"buttons": [], "talks": []}
+        core.set_talk(config, core.KEYBOARD, "Keyboard", 0x65, "Numpad 5", "party")
+        self.assertEqual(core.keyboard_talk_keys(config), [0x65])
+
     def test_talk_log(self):
         """(10-20: a player's talk button heard them but typed nothing, even in
         Notepad) every talk step goes in a log file to send back."""

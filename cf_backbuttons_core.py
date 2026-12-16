@@ -133,10 +133,10 @@ MODELS.update({"small": "Whisper small (multilingual)", "medium": "Whisper mediu
                "large-v3-turbo": "Whisper turbo (multilingual)",
                "canary": "Canary 1B (NVIDIA, European languages)", "gigaam": "GigaAM v3 (Russian)",
                "moonshine-ja": "Moonshine (Japanese)", "moonshine-zh": "Moonshine (Chinese)"})
-CANARY_LANGS = {"en", "de", "fr", "es", "it", "pt", "ru"}
+CANARY_LANGS = {"en", "de", "nl", "fr", "es", "it", "pt", "ru"}
 
 # Languages the app hears. (code, name shown, engines that can do it)
-LANGUAGES = [("en", "English"), ("de", "Deutsch"), ("fr", "Fran\u00e7ais"), ("es", "Espa\u00f1ol"),
+LANGUAGES = [("en", "English"), ("de", "Deutsch"), ("nl", "Nederlands"), ("fr", "Fran\u00e7ais"), ("es", "Espa\u00f1ol"),
              ("it", "Italiano"), ("pt", "Portugu\u00eas"), ("ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"),
              ("zh", "\u4e2d\u6587"), ("ko", "\ud55c\uad6d\uc5b4"), ("ja", "\u65e5\u672c\u8a9e")]
 LANGUAGE_NAME = dict(LANGUAGES)
@@ -144,6 +144,7 @@ LANGUAGE_NAME = dict(LANGUAGES)
 LANG_INFO = {
     "en": ("Hello", "Party, ready to pull", "#4aa8ff"),
     "de": ("Hallo", "Gruppe, wir sind bereit", "#e0b04a"),
+    "nl": ("Hoi", "Groep, we zijn klaar", "#ff9f43"),
     "fr": ("Bonjour", "Groupe, on y va", "#6c8cff"),
     "es": ("Hola", "Grupo, estamos listos", "#ff8a5c"),
     "it": ("Ciao", "Gruppo, siamo pronti", "#5fd38d"),
@@ -157,7 +158,7 @@ ENGINE_SHORT = {"tiny.en": "Whisper tiny", "base.en": "Whisper base", "small.en"
                 "moonshine-wow": "Fast WoW", "parakeet": "Parakeet", "small": "Whisper small",
                 "medium": "Whisper medium", "large-v3-turbo": "Whisper turbo", "canary": "Canary",
                 "gigaam": "GigaAM", "moonshine-ja": "Moonshine", "moonshine-zh": "Moonshine"}
-PARAKEET_LANGS = {"en", "de", "fr", "es", "it", "pt", "ru"}
+PARAKEET_LANGS = {"en", "de", "nl", "fr", "es", "it", "pt", "ru"}
 NO_SPACE_LANGS = {"zh", "ja"}
 
 
@@ -166,6 +167,7 @@ NO_SPACE_LANGS = {"zh", "ja"}
 RANKING = {
     "en": {MOONWOW: (7.7, 0.19), "small.en": (7.0, 1.13), PARAKEET: (9.4, 0.41)},
     "de": {"medium": (3.3, 3.31), PARAKEET: (3.9, 0.45), "large-v3-turbo": (3.9, 5.17), "small": (4.1, 1.38), "canary": (4.5, 0.87)},
+    "nl": {"large-v3-turbo": (7.5, 4.21), "medium": (10.9, 3.07), "small": (14.0, 1.14), PARAKEET: (17.8, 0.41), "canary": (18.0, 0.56)},
     "fr": {"large-v3-turbo": (6.4, 5.16), PARAKEET: (7.2, 0.45), "canary": (7.5, 0.88), "medium": (8.8, 2.75), "small": (13.9, 1.26)},
     "es": {"large-v3-turbo": (4.0, 5.17), "medium": (4.6, 3.00), PARAKEET: (5.1, 0.44), "small": (5.6, 1.26), "canary": (6.0, 0.89)},
     "it": {"large-v3-turbo": (0.6, 5.00), "medium": (1.6, 2.76), "canary": (3.5, 0.77), PARAKEET: (5.3, 0.48), "small": (7.6, 1.26)},
@@ -243,6 +245,10 @@ VOICE_CHANNELS_BY_LANG = {
     "de": {"sagen": "say", "sag": "say", "gruppe": "party", "schlachtzug": "raid", "raid": "raid", "gilde": "guild",
            "instanz": "instance", "schreien": "yell", "schrei": "yell", "antworten": "reply", "antwort": "reply",
            "allgemein": "general", "fl\u00fcstern": "target", "fl\u00fcster": "target"},
+    "nl": {"zeg": "say", "zeggen": "say", "groep": "party", "party": "party", "raid": "raid", "gilde": "guild",
+           "guild": "guild", "instance": "instance", "instantie": "instance", "schreeuw": "yell", "schreeuwen": "yell",
+           "antwoord": "reply", "antwoorden": "reply", "algemeen": "general", "fluister": "target",
+           "fluisteren": "target", "whisper": "target"},
     "fr": {"dire": "say", "groupe": "party", "raid": "raid", "guilde": "guild", "instance": "instance", "crier": "yell",
            "r\u00e9pondre": "reply", "g\u00e9n\u00e9ral": "general", "chuchoter": "target", "murmurer": "target"},
     "es": {"decir": "say", "di": "say", "grupo": "party", "banda": "raid", "raid": "raid", "hermandad": "guild",
@@ -270,7 +276,8 @@ VOICE_CHANNELS_BY_LANG = {
            "\u53eb\u3076": "yell", "\u8fd4\u4fe1": "reply", "\u3055\u3055\u3084\u304d": "target", "\u8a00\u3046": "say"},
 }
 CANCEL_WORDS_BY_LANG = {
-    "de": ("abbrechen", "vergiss es", "egal"), "fr": ("annuler", "laisse tomber", "oublie"),
+    "de": ("abbrechen", "vergiss es", "egal"),
+    "nl": ("annuleren", "annuleer", "laat maar", "vergeet het"), "fr": ("annuler", "laisse tomber", "oublie"),
     "es": ("cancelar", "olv\u00eddalo", "da igual"), "it": ("annulla", "lascia perdere", "lascia stare"),
     "pt": ("cancelar", "esquece", "deixa pra l\u00e1"),
     "ru": ("\u043e\u0442\u043c\u0435\u043d\u0430", "\u043e\u0442\u043c\u0435\u043d\u0438\u0442\u044c", "\u0437\u0430\u0431\u0443\u0434\u044c"),
@@ -315,6 +322,52 @@ WOW_WORDS =("Say. Yell. Shout. Party. Raid. Guild. General. Group. Whisper. Canc
 KEYBOARD = "keyboard"
 F_KEYS = dict((0x70 + i, "F%d" % (i + 1)) for i in range(24))
 
+# (12-16, Italian in #cf-voice: "just let me bind a keyboard button") any
+# keyboard key or mouse side button can be a talk button. Not: left / right /
+# middle mouse, Escape, the Windows keys, the plain Shift / Ctrl / Alt codes
+# (the left / right ones are here).
+def _talk_key_names():
+    names = dict(F_KEYS)
+    for i in range(10):
+        names[0x30 + i] = str(i)
+        names[0x60 + i] = "Numpad %d" % i
+    for i in range(26):
+        names[0x41 + i] = chr(0x41 + i)
+    names.update({0x05: "Mouse 4", 0x06: "Mouse 5", 0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter",
+                  0x13: "Pause", 0x14: "Caps Lock", 0x20: "Space", 0x21: "Page Up", 0x22: "Page Down",
+                  0x23: "End", 0x24: "Home", 0x25: "Left", 0x26: "Up", 0x27: "Right", 0x28: "Down",
+                  0x2C: "Print Screen", 0x2D: "Insert", 0x2E: "Delete", 0x5D: "Menu key",
+                  0x6A: "Numpad *", 0x6B: "Numpad +", 0x6D: "Numpad -", 0x6E: "Numpad .", 0x6F: "Numpad /",
+                  0x90: "Num Lock", 0x91: "Scroll Lock", 0xA0: "Left Shift", 0xA1: "Right Shift",
+                  0xA2: "Left Ctrl", 0xA3: "Right Ctrl", 0xA4: "Left Alt", 0xA5: "Right Alt",
+                  0xBA: ";", 0xBB: "=", 0xBC: ",", 0xBD: "-", 0xBE: ".", 0xBF: "/", 0xC0: "`",
+                  0xDB: "[", 0xDC: "\\", 0xDD: "]", 0xDE: "'", 0xE2: "< >"})
+    for vk in range(0xA6, 0xB8):
+        names.setdefault(vk, "Media key %d" % (vk - 0xA5))
+    return names
+
+
+TALK_KEYS = _talk_key_names()
+MOUSE_KEYS = (0x05, 0x06)
+
+
+def key_name(vk):
+    return TALK_KEYS.get(vk, "Key %d" % vk)
+
+
+def key_is_spare(vk):
+    """(pure) a key that does nothing in WoW or chat by itself: F13 - F24
+    and the mouse side buttons. Others still type or do their own job - the
+    app keeps them out of the game while they're talk buttons."""
+    return 0x7C <= vk <= 0x87 or vk in MOUSE_KEYS
+
+
+def key_is_swallowed(vk):
+    """(pure) keyboard talk keys the app holds back from the game (so a held
+    Numpad 5 doesn't type 55555 in the chat box it opened). F keys are left
+    alone: they may also be Controller Forever back buttons."""
+    return vk not in F_KEYS and vk not in MOUSE_KEYS
+
 
 
 def _route_other(text, channel, lang):
@@ -343,8 +396,8 @@ def _route_other(text, channel, lang):
             return CHANNEL_PREFIX.get(words[w], "") + rest[0].upper() + rest[1:]
     return CHANNEL_PREFIX.get(channel, "") + text
 def keyboard_talk_keys(config):
-    """The F keys that are talk buttons."""
-    return sorted(t["button"] for t in config.get("talks", []) if t.get("guid") == KEYBOARD and t["button"] in F_KEYS)
+    """The keyboard keys (and mouse side buttons) that are talk buttons."""
+    return sorted(t["button"] for t in config.get("talks", []) if t.get("guid") == KEYBOARD and isinstance(t["button"], int))
 
 
 def key_changes(before, now):

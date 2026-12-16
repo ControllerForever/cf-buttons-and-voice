@@ -23,7 +23,7 @@ os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 import cf_backbuttons_core as core
 
 APP_NAME = "CF Buttons and Voice"
-VERSION = "3.7"
+VERSION = "3.8"
 
 
 class Pads(threading.Thread):
@@ -38,7 +38,9 @@ class Pads(threading.Thread):
         self.pending_send = None  # a line waiting its grace period before Enter
         self.talking = None  # (guid, button, entry) of the talk button held
         self.cancel_until = 0
-        self.keys_held = set()  # (F keys held, for F-key talk buttons)
+        self.keys_held = set()  # (keyboard keys held, for keyboard talk buttons)
+        self.hook = None  # (cf_keyhook.KeyHook: keeps typing talk keys out of the game)
+        self.learn_armed = False
         self.out = queue.Queue()
         self.devices = {}  # instance id -> {"guid", "name", "by_index", "joy"}
         self.learning = False
@@ -77,23 +79,46 @@ class Pads(threading.Thread):
         pygame.quit()
 
     def poll_keys(self):
-        """F1 - F24 held now (Windows, read only): learning a talk button, or
-        one of the F keys that are talk buttons going down / up."""
+        """Keyboard keys (and mouse side buttons) held now (Windows, read
+        only): learning a talk button, or keyboard talk buttons going down /
+        up. (12-16: any key, not just F1 - F24; keys that type are kept out of
+        the game by cf_keyhook while they're talk buttons.)"""
         if sys.platform != "win32":
             return
         import ctypes
-        watch = list(core.F_KEYS) if self.learning == "talk" else core.keyboard_talk_keys(self.mapper.config)
+        learning = self.learning == "talk"
+        if self.hook is None:
+            import cf_keyhook
+            self.hook = cf_keyhook.KeyHook()
+            self.hook.start()
+        talk_keys = core.keyboard_talk_keys(self.mapper.config)
+        swallow = set() if learning else set(vk for vk in talk_keys if core.key_is_swallowed(vk))
+        if swallow != set(self.hook.watch):
+            self.hook.set_watch(swallow)
+        watch = list(core.TALK_KEYS) if learning else talk_keys
         if not watch and not self.keys_held:
             return
         user32 = ctypes.windll.user32
-        now = set(vk for vk in watch if user32.GetAsyncKeyState(vk) & 0x8000)
+        now = set(vk for vk in watch if user32.GetAsyncKeyState(vk) & 0x8000) | self.hook.held()
+        if learning and not self.learn_armed:
+            # (keys already down when learning started - the Enter or Space
+            # that pressed the Add button - don't count)
+            self.learn_armed = True
+            self.keys_held = now
+            return
+        if not learning:
+            self.learn_armed = False
         downs, ups = core.key_changes(self.keys_held, now)
         self.keys_held = now
         for vk in downs:
-            if self.learning == "talk":
+            if learning:
                 self.learning = False
-                core.note("learned the talk key %s" % core.F_KEYS[vk])
-                self.out.put(("learned", core.KEYBOARD, "Keyboard", vk, "key", core.F_KEYS[vk], "talk", "none"))
+                self.learn_armed = False
+                name = core.key_name(vk)
+                core.note("learned the talk key %s" % name)
+                self.out.put(("learned", core.KEYBOARD, "Mouse" if vk in core.MOUSE_KEYS else "Keyboard", vk,
+                              "key" if core.key_is_spare(vk) or not core.key_is_swallowed(vk) else "typing",
+                              name, "talk", "none"))
                 return
             talk = core.is_talk(self.mapper.config, core.KEYBOARD, vk) if self.voice is not None else None
             if talk:
@@ -381,6 +406,48 @@ def main_window():
     art = cf_ui.Art(root, C)
     cf_ui.style_buttons(ttk.Style(root), art, C)
     globals_box = {}
+    # (12-16, Italian in #cf-voice: "no scroll bar in that app") the page
+    # scrolls: a canvas holds it, the bar shows only when it doesn't fit.
+    st_ = ttk.Style(root)
+    st_.configure("CF.Vertical.TScrollbar", background=C["line"], troughcolor=C["bg"], bordercolor=C["bg"],
+                  lightcolor=C["line"], darkcolor=C["line"], arrowcolor=C["mut"], gripcount=0, arrowsize=12)
+    st_.map("CF.Vertical.TScrollbar", background=[("active", C["dim"])])
+    scroll_canvas = tk.Canvas(root, bg=C["bg"], highlightthickness=0, bd=0)
+    scroll_bar = ttk.Scrollbar(root, orient="vertical", command=scroll_canvas.yview, style="CF.Vertical.TScrollbar")
+    scroll_canvas.configure(yscrollcommand=scroll_bar.set)
+    scroll_canvas.pack(side="left", fill="both", expand=True)
+    page = tk.Frame(scroll_canvas, bg=C["bg"])
+    page_item = scroll_canvas.create_window(0, 0, window=page, anchor="nw")
+    scroll_box = {"fit": None}
+
+    def page_fits(_=None):
+        scroll_canvas.configure(scrollregion=(0, 0, page.winfo_reqwidth(), page.winfo_reqheight()))
+        fits = page.winfo_reqheight() <= scroll_canvas.winfo_height() + 1
+        if fits != scroll_box["fit"]:
+            scroll_box["fit"] = fits
+            if fits:
+                scroll_bar.pack_forget()
+                scroll_canvas.yview_moveto(0)
+            else:
+                scroll_bar.pack(side="right", fill="y", before=scroll_canvas)
+
+    def canvas_sized(e):
+        scroll_canvas.itemconfigure(page_item, width=e.width)
+        page_fits()
+
+    page.bind("<Configure>", page_fits)
+    scroll_canvas.bind("<Configure>", canvas_sized)
+
+    def wheel(e):
+        w = root.winfo_containing(e.x_root, e.y_root)
+        while w is not None and w is not scroll_canvas:
+            if isinstance(w, ttk.Treeview) or w is root:
+                return
+            w = w.master
+        if w is scroll_canvas and not scroll_box["fit"]:
+            scroll_canvas.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units")
+
+    root.bind_all("<MouseWheel>", wheel, add="+")
     status_var = tk.StringVar(value="")
     on_var = tk.StringVar()
     learn_box = {"win": None, "deadline": 0}
@@ -407,28 +474,28 @@ def main_window():
         return f
 
     # ---- header: title + engine state
-    head = tk.Frame(root, bg=C["bg"])
+    head = tk.Frame(page, bg=C["bg"])
     head.pack(fill="x", padx=18, pady=(14, 4))
     label(head, "CONTROLLER FOREVER", fg=C["gold"], font=("Segoe UI Semibold", 8)).pack(anchor="w")
     label(head, "Voice Chat", font=("Georgia", 19, "bold")).pack(anchor="w")
     label(head, "Hold a talk button, speak, let go - your words go into WoW chat.", fg=C["mut"]).pack(anchor="w")
 
     # ---- last heard: a strip like the one in game
-    strip = tk.Frame(root, bg=C["pan"], highlightthickness=1, highlightbackground=C["line"])
+    strip = tk.Frame(page, bg=C["pan"], highlightthickness=1, highlightbackground=C["line"])
     strip.pack(fill="x", padx=18, pady=(8, 0))
     dot = tk.Label(strip, text="\u25cf", fg=C["mut"], bg=C["pan"], font=("Segoe UI", 10))
     dot.pack(side="left", padx=(10, 4), pady=6)
     label(strip, var=engine_var, fg=C["mut"]).pack(side="left", pady=6)
-    heard_row = tk.Frame(root, bg=C["bg"])
+    heard_row = tk.Frame(page, bg=C["bg"])
     heard_row.pack(fill="x", padx=18)
     label(heard_row, var=heard_var, fg=C["blue"], font=("Segoe UI Semibold", 10), wraplength=520).pack(anchor="w", pady=(4, 0))
     globals_box["engine_dot"] = dot
 
     # ---- talk buttons
     import cf_voice
-    voice_frame = root
-    s = section(root, "Talk buttons")
-    b = body(root)
+    voice_frame = page
+    s = section(page, "Talk buttons")
+    b = body(page)
     talks_tree = ttk.Treeview(b, columns=("button", "channel", "device"), show="headings", height=3)
     for col, title, width in (("button", "Button", 120), ("channel", "Speaks to", 140), ("device", "Controller", 220)):
         talks_tree.heading(col, text=title)
@@ -444,10 +511,11 @@ def main_window():
     def set_talk_button():
         # (10-20: an F key works too - a paddle iCUE sends as a key - so no
         # controller is needed for that)
+        pads.learn_armed = False
         pads.learning = "talk"
         learn_box["deadline"] = time.time() + 10
-        status_var.set("Press the button to talk with (any button or D-pad direction, or an F key - F1 to F24; "
-                       "hold LT or RT first for a trigger combination - 10 seconds)...")
+        status_var.set("Press the button to talk with: a controller button or D-pad direction (hold LT or RT "
+                       "first for a trigger combination), or any keyboard key or mouse side button - 10 seconds...")
 
     def remove_talk():
         for iid in talks_tree.selection():
@@ -482,7 +550,8 @@ def main_window():
             save()
             win.destroy()
             status_var.set("Talk button: %s%s -> %s.%s" % (core.MODS_LABEL[mods], label_, core.CHANNEL_LABEL[key], (
-                " It still does its own job in WoW too - a button you don't use is best." if kind == "regular" else "")))
+                " It still does its own job in WoW too - a button you don't use is best." if kind == "regular" else
+                " While this app is open, %s only talks: the game won't get it." % label_ if kind == "typing" else "")))
 
         ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=3, column=0, **pad)
         ttk.Button(win, text="Cancel", command=win.destroy).grid(row=3, column=1, **pad)
@@ -522,8 +591,8 @@ def main_window():
         for text, var, sub in items:
             cf_ui.toggle_row(parent, C, art, text, var, options_changed, sub)
 
-    section(root, "Sending")
-    b = body(root)
+    section(page, "Sending")
+    b = body(page)
     toggles(b, [("Open chat when I press it", open_var, None),
                 ("Send it when I let go", send_var, "Off: the line waits in chat until you send it"),
                 ("Close chat after sending", close_var, None)])
@@ -538,8 +607,8 @@ def main_window():
 
     grace_box.bind("<<ComboboxSelected>>", grace_changed)
 
-    section(root, "Listening")
-    b = body(root)
+    section(page, "Listening")
+    b = body(page)
     toggles(b, [("Always listening", always_var, "Wired / USB mic: catches the first word"),
                 ("Sound cues", sounds_var, None),
                 ("Show the words on screen", overlay_var, "A strip near the bottom while you talk")])
@@ -581,14 +650,14 @@ def main_window():
         ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
         ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=6)
 
-    section(root, "Words")
-    b = body(root)
+    section(page, "Words")
+    b = body(page)
     cf_ui.toggle_row(b, C, art, "WoW words", wow_var, wow_changed, "Zones, spells, LFG / OOM... spelt the game's way")
     _, right = cf_ui.row(b, C, "My words", "Your characters, guild, friends")
     ttk.Button(right, style="Ghost.TButton", text="Edit", command=my_words).pack(side="right")
 
-    section(root, "Language and microphone")
-    b = body(root)
+    section(page, "Language and microphone")
+    b = body(page)
     # (12-16) language + engine: one summary row; Change opens the language picker
     lang_row, lang_right = cf_ui.row(b, C, "Language", "")
     lang_sub = lang_row.winfo_children()[0].winfo_children()
@@ -654,7 +723,7 @@ def main_window():
     mic_box.pack(side="right", padx=(0, 8))
 
     # ---- back buttons: folded away unless wanted (12-15: most players only use voice)
-    back_head = tk.Frame(root, bg=C["bg"])
+    back_head = tk.Frame(page, bg=C["bg"])
     back_head.pack(fill="x", padx=18, pady=(16, 2))
     tk.Frame(back_head, bg=C["line"], height=1).pack(fill="x", pady=(0, 8))
     fold = tk.Label(back_head, text="", fg=C["gold"], bg=C["bg"], font=("Segoe UI Semibold", 9), cursor="hand2")
@@ -668,7 +737,7 @@ def main_window():
     on_button.pack(side="right")
     label(back_head, var=on_var, fg=C["mut"]).pack(side="right", padx=(0, 8))
     globals_box["on_button"] = on_button
-    back = tk.Frame(root, bg=C["bg"])
+    back = tk.Frame(page, bg=C["bg"])
 
     label(back, var=devices_var, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 2))
     bb = tk.Frame(back, bg=C["bg"])
@@ -699,7 +768,7 @@ def main_window():
 
     fold.bind("<Button-1>", fold_click)
     show_back(config.get("show_back_buttons", bool(config.get("buttons"))))
-    tk.Frame(root, bg=C["bg"], height=10).pack(fill="x", side="bottom")
+    tk.Frame(page, bg=C["bg"], height=10).pack(fill="x", side="bottom")
 
     def refresh():
         tree.delete(*tree.get_children())
@@ -819,7 +888,10 @@ def main_window():
     tick = {}
 
     def poll():
-        if pads.learning and time.time() > learn_box["deadline"]:
+        if pads.learning == "talk" and time.time() > learn_box["deadline"]:
+            pads.learning = False
+            status_var.set("Nothing came in. Press + Add Talk Button again, then the button or key you want.")
+        elif pads.learning and time.time() > learn_box["deadline"]:
             pads.learning = False
             status_var.set("Nothing came in. This controller doesn't send that back button to Windows as its own "
                            "button - try its other modes (XInput / DInput / Switch), or set it up in Steam Input.")
@@ -880,6 +952,10 @@ def main_window():
     root.protocol("WM_DELETE_WINDOW", closing)
     refresh()
     poll()
+    # (the window opens as tall as the page, up to most of the screen)
+    root.update_idletasks()
+    want_h = min(page.winfo_reqheight(), int(root.winfo_screenheight() * 0.85))
+    root.geometry("%dx%d" % (max(page.winfo_reqwidth(), 560), want_h))
     root.mainloop()
 
 

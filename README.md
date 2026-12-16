@@ -19,7 +19,8 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 ## Best settings with Controller Forever
 
 **Talk button**
-- Use a button that does nothing else in the game: a back paddle (set it up under Back Buttons first), or an F key your controller software (Steam Input, iCUE...) sends for a paddle.
+- Use a button that does nothing else in the game: a back paddle (set it up under Back Buttons first), an F key your controller software (Steam Input, iCUE...) sends for a paddle, a mouse side button, or **any keyboard key** you don't use (a numpad key, say).
+- A keyboard key that would type (letters, numbers, numpad...) only talks while the app is open: the game doesn't get it, so a held Numpad 5 won't type 55555 into chat. F keys and mouse buttons still reach the game too.
 - In Controller Forever, put the **Voice Talk (app button)** bind on that same button (All Keybinds, Windows group). It does nothing itself - it keeps the spot so you don't put a spell there, and shows the picture.
 - Hold LT or RT while you press **+ Add Talk Button** to make a trigger combination (for example LT + a paddle).
 
@@ -49,12 +50,13 @@ On our WoW test set (281 spoken lines, six voices and accents): Fast WoW 7.7% wo
 
 ## Languages
 
-**Language and microphone > Change** picks the language you speak: English, Deutsch, Français, Español, Italiano, Português, Русский, 中文, 한국어, 日本語. For each language the engines are ranked on 90 spoken WoW chat lines (three native voices), and the recommended one is picked for you:
+**Language and microphone > Change** picks the language you speak: English, Deutsch, Nederlands, Français, Español, Italiano, Português, Русский, 中文, 한국어, 日本語. For each language the engines are ranked on 90 spoken WoW chat lines (three native voices), and the recommended one is picked for you:
 
 | Language | Recommended | Errors | Wait | Most accurate (slower) |
 |---|---|---|---|---|
 | English | Fast WoW | 7.7% | 0.2 s | Whisper small 7.0%, 1.1 s |
 | Deutsch | Parakeet | 3.9% | 0.5 s | Whisper medium 3.3%, 3.3 s |
+| Nederlands | Whisper turbo | 7.5% | 4.2 s | Faster: Whisper small 14.0%, 1.1 s; Parakeet 17.8%, 0.4 s |
 | Français | Parakeet | 7.2% | 0.5 s | Whisper turbo 6.4%, 5.2 s |
 | Español | Parakeet | 5.1% | 0.4 s | Whisper turbo 4.0%, 5.2 s |
 | Italiano | Canary | 3.5% | 0.8 s | Whisper turbo 0.6%, 5.0 s |

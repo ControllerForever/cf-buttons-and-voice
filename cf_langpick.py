@@ -169,7 +169,7 @@ class Picker:
         grid = tk.Frame(f, bg=C["bg"])
         grid.pack(fill="x", padx=self.px(18), pady=(self.px(12), self.px(4)))
         self.tiles = {}
-        cols = 5
+        cols = self.cols = 6 if len(core.LANGUAGES) > 10 else 5
         for i, (code, name) in enumerate(core.LANGUAGES):
             t = self.tile(grid, code, name)
             t.grid(row=i // cols, column=i % cols, padx=self.px(4), pady=self.px(4))
@@ -190,7 +190,8 @@ class Picker:
     def tile(self, parent, code, name):
         C = self.C
         avail = max(self.px(480), self.root.winfo_width() - self.px(36))
-        w, h = int((avail - self.px(8) * 5) / 5), self.px(100)
+        cols = getattr(self, "cols", 5)
+        w, h = int((avail - self.px(8) * cols) / cols), self.px(100)
         cv = tk.Canvas(parent, width=w, height=h, bg=C["bg"], highlightthickness=0, cursor="hand2")
         greet, _sample, color = core.LANG_INFO[code]
         bgs = {k: self.photo(_round(w, h, self.px(12), fill, out, ow)) for k, (fill, out, ow) in
