@@ -33,7 +33,7 @@ def main():
     svc = cfvoice_service.Service(log, emit=lambda event, *args: reply({"event": event, "args": list(args)}))
     methods = {"get_status": svc.status, "set_config": svc.set_config, "start_capture": svc.start_capture,
                "set_button": svc.set_button, "remove_button": svc.remove_button, "mic_test": svc.mic_test,
-               "try_it": svc.try_it}
+               "try_it": svc.try_it, "check_update": svc.check_update}
     reply({"ready": True})
     svc.start()
     for line in sys.stdin:

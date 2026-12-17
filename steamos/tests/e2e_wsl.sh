@@ -66,6 +66,13 @@ s.cfg["buttons"].append({"combo": ["L1", "R1"], "channel": "target"}); s.rebuild
 s.cfg.update(grace=1)
 speak(sys.argv[2], ("L1", "R1"))
 time.sleep(1.5)
+print("--- 3.10: Dutch typed in English (live translation), casual, digits, a swap")
+s.cfg.update(grace=0)
+s.set_config("translate", "en"); s.set_config("style", "casual"); s.set_config("swaps", ["you = ya"])
+print("engine for translation:", s.status()["engine_used"])
+wait_ready(); speak(sys.argv[2])
+s.set_config("translate", ""); s.set_config("style", "normal")
+time.sleep(1.5)
 print("status keys:", sorted(s.status()))
 print("lines shown:", [e[1] for e in events if e[0] == "cfv_line"])
 PY

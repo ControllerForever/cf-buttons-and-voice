@@ -732,3 +732,115 @@ def is_prompt_echo(text, prompt, hotwords=None):
         return False
     pool = " " + " ".join(re.findall(r"[a-z0-9']+", (str(prompt or "") + " " + str(hotwords or "")).lower())) + " "
     return (" " + " ".join(words) + " ") in pool
+
+
+# ------------------------------------------------- other languages (3.10)
+# (12-17, mottigejean in #cf-voice: Dutch "hearthstone" came out "hardstone",
+# "loot" as "lood") Players say the game's English words inside their own
+# language. Two things help: a short prompt for Whisper with those words in a
+# line of that language, and a small fix pass - WoW names put back together
+# ("iron forge" -> Ironforge), near-misses of long names ("Orgrimar"), and per
+# language the mishearings seen on our test lines that are not words of that
+# language themselves. Measured 12-17 (Whisper small, all test takes):
+# nl 16.1% -> 9.8%, fr 13.2% -> 7.8%, it 8.2% -> 4.7%, pt 11.6% -> 7.9%,
+# es 5.6% -> 5.5% (the nl fixes come from those same lines: optimistic there).
+OTHER_PROMPT = {
+    "nl": "Groep, raid, loot, hearthstone, pull, tank, healer, healen, mobs, spell, rogue, portal, instance, "
+          "flight master, quest. Deadmines, Orgrimmar, Stormwind, Ironforge, Darnassus.",
+    # (no German prompt: measured 12-17, Whisper small 4.6% -> 5.0% errors with it)
+    "sv": "Grupp, raid, loot, hearthstone, pull, tank, healer, heala, mobs, spell, rogue, portal, instance, "
+          "flight master, quest. Deadmines, Orgrimmar, Stormwind, Ironforge, Darnassus.",
+    "fr": "Groupe, raid, loot, pierre de foyer, pull, tank, heal, mobs, sort, instance, quête. "
+          "Orgrimmar, Hurlevent, Forgefer, Darnassus.",
+    "es": "Grupo, banda, loot, piedra de hogar, pull, tanque, healer, mobs, hechizo, mazmorra, misión. "
+          "Orgrimmar, Ventormenta, Forjaz, Darnassus.",
+    "it": "Gruppo, raid, loot, pietra del ritorno, pull, tank, healer, mob, incantesimo, istanza, missione. "
+          "Orgrimmar, Roccavento, Forgiardente, Darnassus.",
+    "pt": "Grupo, raide, loot, pedra de regresso, pull, tanque, healer, mobs, feitiço, masmorra, missão. "
+          "Orgrimmar, Ventobravo, Altaforja, Darnassus.",
+}
+# languages whose players use the English names (no WoW client of their own):
+# only there are near-misses fixed towards the English names
+ENGLISH_NAMES_LANGS = {"nl", "sv"}
+# mishearings per language (only ones that aren't ordinary words of that language)
+OTHER_MISHEARD = {
+    "nl": {"hardstone": "hearthstone", "hartsteen": "hearthstone", "hartstone": "hearthstone", "lood": "loot",
+           "flightmaster": "flight master", "vleidmaster": "flight master", "deadminds": "Deadmines",
+           "dat mines": "Deadmines", "dead mines": "Deadmines", "poll": "pull", "poel": "pull", "pool": "pull",
+           "hielen": "healen", "heelen": "healen", "gehield": "gehealed", "instants": "instance",
+           "thunder fury": "Thunderfury", "west val": "Westfall", "summen": "summonen", "duïlleren": "duelleren",
+           "arken": "Arcane", "arkane": "Arcane"},
+    "sv": {"hardstone": "hearthstone", "heartstone": "hearthstone", "heart stone": "hearthstone",
+           "flightmaster": "flight master", "deadminds": "Deadmines", "dead mines": "Deadmines",
+           "thunder fury": "Thunderfury", "hila": "heala", "årgrimmar": "Orgrimmar", "cool down": "cooldown",
+           "somona": "summona", "västfall": "Westfall", "västfal": "Westfall", "intelect": "Intellect",
+           "arkan intellekt": "Arcane Intellect", "ragnar oss": "Ragnaros", "lut": "loot", "wipade": "wipeade"},
+}
+
+
+def other_prompt(lang, custom=()):
+    """Whisper's prompt for a language other than English (None: no prompt)."""
+    base = OTHER_PROMPT.get(lang)
+    if not base:
+        return None
+    own = ", ".join(clean_custom(custom)[:20])
+    return base + (" " + own + "." if own else "")
+
+
+_NAME_INDEX = None
+
+
+def _names():
+    """squashed -> canonical for proper names (places, bosses, people, items)."""
+    global _NAME_INDEX
+    if _NAME_INDEX is None:
+        idx = {}
+        for group in (CITIES, ZONES, DUNGEONS, RAIDS, BOSSES, NPCS, LATER, ITEMS):
+            for t in group:
+                idx.setdefault(_squash(t), t)
+        _NAME_INDEX = idx
+    return _NAME_INDEX
+
+
+def correct_other(text, lang, custom=()):
+    """The fix pass for a language other than English: the language's own
+    mishearings, WoW names joined / split back ("iron forge" -> Ironforge),
+    long names one or two letters off ("Orgrimar" -> Orgrimmar), the player's
+    own words. Never loses a line."""
+    import difflib
+    if not text:
+        return text
+    try:
+        for wrong, right in sorted(OTHER_MISHEARD.get(lang, {}).items(), key=lambda kv: -len(kv[0])):
+            pat = re.compile(r"(?<![\w'])" + re.escape(wrong) + r"(?![\w'])", re.IGNORECASE | re.UNICODE)
+            text = pat.sub(lambda m, r=right: (r[:1].upper() + r[1:]) if m.group(0)[:1].isupper() else r, text)
+        names = dict(_names()) if lang in ENGLISH_NAMES_LANGS else {}
+        for w in clean_custom(custom):
+            names[_squash(w)] = w
+        tokens = re.findall(r"\S+", text)
+        out, i = [], 0
+        while i < len(tokens):
+            done = False
+            for n in (3, 2, 1):
+                if i + n > len(tokens):
+                    continue
+                chunk = tokens[i:i + n]
+                core_words = [re.sub(r"^\W+|\W+$", "", t) for t in chunk]
+                sq = _squash("".join(core_words))
+                hit = names.get(sq) if len(sq) >= 5 else None
+                if hit is None and n == 1 and len(sq) >= 7 and sq.isascii() and names:
+                    close = difflib.get_close_matches(sq, list(names), n=1, cutoff=0.86)
+                    hit = names[close[0]] if close else None
+                if hit is not None and (n > 1 or core_words[0] != hit):
+                    lead = re.match(r"^\W*", chunk[0]).group(0)
+                    trail = re.search(r"\W*$", chunk[-1]).group(0)
+                    out.append(lead + hit + trail)
+                    i += n
+                    done = True
+                    break
+            if not done:
+                out.append(tokens[i])
+                i += 1
+        return " ".join(out)
+    except Exception:
+        return text

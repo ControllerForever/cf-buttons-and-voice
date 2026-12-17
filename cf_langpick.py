@@ -166,7 +166,45 @@ class Picker:
         tk.Label(head, text="Pick the language you speak. Engines are ranked on real WoW chat lines.",
                  fg=C["mut"], bg=C["bg"]).pack(anchor="w")
 
-        grid = tk.Frame(f, bg=C["bg"])
+        # (3.10, umbisan on a 900p ROG Ally: the Use / Try it buttons were off the
+        # bottom) the buttons stay pinned at the bottom; the middle scrolls.
+        self.foot = tk.Frame(f, bg=C["bg"])
+        self.foot.pack(side="bottom", fill="x", padx=self.px(18), pady=(self.px(8), self.px(14)))
+        tk.Frame(f, bg=C["line"], height=1).pack(side="bottom", fill="x", padx=self.px(18))
+        holder = tk.Frame(f, bg=C["bg"])
+        holder.pack(side="top", fill="both", expand=True)
+        cv = tk.Canvas(holder, bg=C["bg"], highlightthickness=0, bd=0)
+        from tkinter import ttk as _ttk
+        bar = _ttk.Scrollbar(holder, orient="vertical", command=cv.yview, style="CF.Vertical.TScrollbar")
+        cv.configure(yscrollcommand=bar.set)
+        cv.pack(side="left", fill="both", expand=True)
+        mid = tk.Frame(cv, bg=C["bg"])
+        item = cv.create_window(0, 0, window=mid, anchor="nw")
+        fit = {"v": None}
+
+        def fits(_=None):
+            cv.configure(scrollregion=(0, 0, mid.winfo_reqwidth(), mid.winfo_reqheight()))
+            ok = mid.winfo_reqheight() <= cv.winfo_height() + 1
+            if ok != fit["v"]:
+                fit["v"] = ok
+                if ok:
+                    bar.pack_forget()
+                    cv.yview_moveto(0)
+                else:
+                    bar.pack(side="right", fill="y", before=cv)
+        mid.bind("<Configure>", fits)
+        cv.bind("<Configure>", lambda e: (cv.itemconfigure(item, width=e.width), fits()))
+
+        def wheel(e):
+            if not fit["v"] and self.frame is not None:
+                w = self.root.winfo_containing(e.x_root, e.y_root)
+                while w is not None and w is not cv:
+                    w = w.master
+                if w is cv:
+                    cv.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units")
+                    return "break"
+        self.root.bind_all("<MouseWheel>", wheel, add="+")
+        grid = tk.Frame(mid, bg=C["bg"])
         grid.pack(fill="x", padx=self.px(18), pady=(self.px(12), self.px(4)))
         self.tiles = {}
         cols = self.cols = 6 if len(core.LANGUAGES) > 10 else 5
@@ -177,12 +215,10 @@ class Picker:
         for c in range(cols):
             grid.columnconfigure(c, weight=1)
 
-        self.engine_head = tk.Label(f, fg=C["gold"], bg=C["bg"], font=("Segoe UI Semibold", 9))
+        self.engine_head = tk.Label(mid, fg=C["gold"], bg=C["bg"], font=("Segoe UI Semibold", 9))
         self.engine_head.pack(anchor="w", padx=self.px(18), pady=(self.px(12), self.px(2)))
-        self.engine_box = tk.Frame(f, bg=C["bg"])
-        self.engine_box.pack(fill="x", padx=self.px(18))
-        self.foot = tk.Frame(f, bg=C["bg"])
-        self.foot.pack(fill="x", padx=self.px(18), pady=(self.px(14), self.px(14)))
+        self.engine_box = tk.Frame(mid, bg=C["bg"])
+        self.engine_box.pack(fill="x", padx=self.px(18), pady=(0, self.px(8)))
         self.paint_engines()
         self.paint_foot()
 
@@ -367,7 +403,7 @@ class Picker:
                     nice = nice.replace(" %s " % key, " %s " % short).replace(" %s." % key, " %s." % short)
                 nice = core.MODELS.get(target_engine, "") and nice.replace(core.MODELS[target_engine], core.ENGINE_SHORT.get(target_engine, target_engine))
                 self.detail.configure(text=nice[:1].upper() + nice[1:])
-            ready = (v.model is not None and v.model_name == target_engine and v.model_lang == target_lang and not v.loading)
+            ready = (v.model is not None and v.model_name == target_engine and (v.model_lang or (None,))[0] == target_lang and not v.loading)
             failed = not v.loading and v.model_name != target_engine and time.time() - t0 > 2
             if ready:
                 self.celebrate()

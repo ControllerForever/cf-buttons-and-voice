@@ -403,6 +403,8 @@ class WowWords(unittest.TestCase):
         (nothing is downloaded): within budget, and the guess never too low."""
         import glob
         files = glob.glob(os.path.join(os.environ.get("APPDATA", ""), "CFBackButtons", "models", "*", "snapshots", "*", "tokenizer.json"))
+        # (the English prompt is for the English models: their tokenizer first)
+        files.sort(key=lambda f: 0 if ".en" in f else 1)
         try:
             import tokenizers
         except ImportError:
@@ -629,6 +631,85 @@ class WowWords(unittest.TestCase):
         for heard, _ in self.MISHEARD:
             wow_vocab.correct(heard, ["Diail"])
         self.assertLess((time.time() - t) / len(self.MISHEARD), 0.02, "well under 20 ms a line")
+
+
+class Feedback310(unittest.TestCase):
+    """3.10: the #cf-voice feedback of 12-17."""
+
+    def test_digits(self):
+        import cf_text
+        self.assertEqual(cf_text.to_digits("pull in ten"), "pull in 10")
+        self.assertEqual(cf_text.to_digits("twenty five gold each"), "25 gold each")
+        self.assertEqual(cf_text.to_digits("one hundred and fifty"), "150")
+        self.assertEqual(cf_text.to_digits("that one is mine"), "that one is mine")
+        self.assertEqual(cf_text.to_digits("no one here"), "no one here")
+        self.assertEqual(cf_text.to_digits("Sell for nine silver."), "Sell for 9 silver.")
+        self.assertEqual(cf_text.to_digits("tio silver styck", "sv"), "10 silver styck")
+        self.assertEqual(cf_text.to_digits("een stuk voor tien", "nl"), "een stuk voor 10")
+
+    def test_style(self):
+        import cf_text
+        self.assertEqual(cf_text.write_line("/p Hello there, ready to pull in ten?", "casual"), "/p hello there ready to pull in 10")
+        self.assertEqual(cf_text.write_line("/p Ready at 10:30, 2.5 k.", "casual"), "/p ready at 10:30 2.5 k")
+        self.assertEqual(cf_text.write_line("/g See you soon.", "nostop"), "/g See you soon")
+        self.assertEqual(cf_text.write_line("Are you coming?", "nostop"), "Are you coming?")
+        self.assertEqual(cf_text.write_line("/p ...", "casual"), None)
+        self.assertEqual(cf_text.write_line("Привет, Друзья!", "casual", lang="ru"), "привет друзья")
+
+    def test_swaps(self):
+        import cf_text
+        swaps = cf_text.parse_swaps("them = dem\nyou -> ya\nare you=r u\nbroken line")
+        self.assertEqual(len(swaps), 3)
+        self.assertEqual(cf_text.write_line("Are you coming with them?", "normal", True, swaps), "R u coming with dem?")
+        self.assertEqual(cf_text.apply_swaps("youth and you", [("you", "ya")]), "youth and ya")
+
+    def test_wrong_script(self):
+        import cf_text
+        import cf_voice
+        self.assertTrue(cf_text.wrong_script("Hello my friend how are you", "ru"))
+        self.assertFalse(cf_text.wrong_script("Привет, идём в Deadmines", "ru"))
+        self.assertFalse(cf_text.wrong_script("Hello", "de"))
+        text, why = cf_voice.finish_why("Hello my friend how are you", lang="ru")
+        self.assertEqual(text, "")
+        self.assertIn("another language", why)
+
+    def test_wow_window(self):
+        self.assertTrue(core.is_wow_window("Wow.exe"))
+        self.assertTrue(core.is_wow_window("C:/Games/WowClassic.exe"))
+        self.assertFalse(core.is_wow_window("Discord.exe", "World of Warcraft"))
+        self.assertTrue(core.is_wow_window("", "World of Warcraft"))
+        self.assertFalse(core.is_wow_window("", "Discord"))
+
+    def test_translate(self):
+        self.assertEqual(core.translate_targets("ja"), ["en"])
+        self.assertIn("sv", core.translate_targets("en"))
+        self.assertEqual(core.engine_to_load({"talk_language": "en", "talk_translate": "de", "talk_model": core.MOONWOW}), "canary")
+        self.assertEqual(core.engine_to_load({"talk_language": "ja", "talk_translate": "en", "talk_model": "large-v3-turbo"}), "small")
+        self.assertEqual(core.engine_to_load({"talk_language": "ja", "talk_translate": "en", "talk_model": "medium"}), "medium")
+        self.assertEqual(core.engine_to_load({"talk_language": "de", "talk_model": "small"}), "small")
+        self.assertEqual(core.typed_language({"talk_language": "nl", "talk_translate": "en"}), "en")
+        self.assertEqual(core.typed_language({"talk_language": "ja", "talk_translate": "de"}), "ja")
+        # translated into German: the German channel words route it
+        self.assertEqual(core.route_text("Gruppe, bereit zum Pull", "say", "de"), "/p Bereit zum Pull")
+
+    def test_settings_defaults(self):
+        cfg = core.load_config(os.path.join(tempfile.mkdtemp(), "none.json"))
+        self.assertEqual((cfg["talk_style"], cfg["talk_digits"], cfg["talk_swaps"], cfg["talk_translate"], cfg["talk_wow_only"]),
+                         ("normal", True, [], None, False))
+
+    def test_swedish(self):
+        self.assertIn("sv", core.LANGUAGE_NAME)
+        self.assertEqual(core.route_text("Grupp, vi är redo", "say", "sv"), "/p Vi är redo")
+        self.assertIsNone(core.route_text("avbryt", "say", "sv"))
+
+    def test_other_words(self):
+        import wow_vocab
+        self.assertEqual(wow_vocab.correct_other("Mijn hardstone heeft nog cooldown.", "nl"), "Mijn Hearthstone heeft nog cooldown.")
+        self.assertEqual(wow_vocab.correct_other("Ragnaros geeft goede lood.", "nl"), "Ragnaros geeft goede loot.")
+        self.assertEqual(wow_vocab.correct_other("Laten we naar iron forge gaan.", "nl"), "Laten we naar Ironforge gaan.")
+        self.assertEqual(wow_vocab.correct_other("Zie je in Orgrimar.", "nl"), "Zie je in Orgrimmar.")
+        # German players have their own names: left alone
+        self.assertEqual(wow_vocab.correct_other("Wir gehen nach Sturmwind.", "de"), "Wir gehen nach Sturmwind.")
 
 
 class VoiceSample(unittest.TestCase):

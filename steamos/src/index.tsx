@@ -27,6 +27,11 @@ type Config = {
   wow_words: boolean;
   custom_words: string[];
   mic: string;
+  style: string;
+  digits: boolean;
+  swaps: string[];
+  translate: string;
+  wow_only: boolean;
 };
 type Status = {
   state: string;
@@ -43,6 +48,10 @@ type Status = {
   graces: number[];
   mics: string[];
   engine_now: string;
+  update: { latest: string; url: string } | null;
+  styles: [string, string, string][];
+  targets: [string, string][];
+  engine_used: string;
 };
 type Reply<T> = { result?: T; error?: string };
 
@@ -53,6 +62,23 @@ const setButton = callable<[index: number, channel: string], Reply<boolean>>("se
 const removeButton = callable<[index: number], Reply<boolean>>("remove_button");
 const micTest = callable<[], Reply<boolean>>("mic_test");
 const tryIt = callable<[], Reply<boolean>>("try_it");
+const checkUpdate = callable<[], Reply<{ latest: string; url: string } | null>>("check_update");
+
+// (3.10, roldion: "an auto update feature on Decky") the loader's own install
+// prompt, as Developer > Install Plugin from URL uses it; "dev" = read the name
+// from the zip's plugin.json, install type 2 = update.
+async function installUpdate(url: string, latest: string) {
+  const backend = (window as any).DeckyBackend;
+  try {
+    if (!backend?.call) throw new Error("no loader API");
+    await backend.call("utilities/install_plugin", url, "CF Voice", "dev", "", 2);
+  } catch (e) {
+    toaster.toast({
+      title: `CF Voice ${latest}`,
+      body: "Decky > Developer > Install Plugin from URL, paste the cf-voice.zip link from #applications.",
+    });
+  }
+}
 
 const STATE_TEXT: Record<string, string> = {
   starting: "Starting...",
@@ -102,6 +128,11 @@ const small = { fontSize: "11px", opacity: 0.65, lineHeight: "15px" };
 function Content() {
   const { status, error, setStatus } = useStatus(500);
   const [words, setWords] = useState<string | null>(null);
+  const [swaps, setSwaps] = useState<string | null>(null);
+  // (opening the panel asks GitHub for a newer version too, besides every 6 h)
+  useEffect(() => {
+    checkUpdate().catch(() => undefined);
+  }, []);
   const cfg = status?.config;
 
   const change = async (key: keyof Config, value: unknown) => {
@@ -127,6 +158,17 @@ function Content() {
   return (
     <>
       <PanelSection title={"CF Voice " + status.version}>
+        {status.update ? (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              description="Your settings stay. Decky asks you to confirm."
+              onClick={() => installUpdate(status.update!.url, status.update!.latest)}
+            >
+              Update to {status.update.latest}
+            </ButtonItem>
+          </PanelSectionRow>
+        ) : null}
         <PanelSectionRow>
           <ToggleField
             label="Voice chat"
@@ -161,6 +203,19 @@ function Content() {
             rgOptions={status.engines.map(([data, label]) => ({ data, label }))}
             selectedOption={cfg.engine}
             onChange={(o) => change("engine", o.data)}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <DropdownItem
+            label="Type it in"
+            description={
+              cfg.translate
+                ? `Live translation: you speak ${langName}, it's typed in ${status.targets.find((t) => t[0] === cfg.translate)?.[1] || cfg.translate}.`
+                : "Live translation: say it in your language, typed in another."
+            }
+            rgOptions={[{ data: "", label: "Same as I speak" }, ...status.targets.map(([data, label]) => ({ data, label }))]}
+            selectedOption={cfg.translate || ""}
+            onChange={(o) => change("translate", o.data)}
           />
         </PanelSectionRow>
         <PanelSectionRow>
@@ -237,6 +292,14 @@ function Content() {
             </PanelSectionRow>
           </>
         ) : null}
+        <PanelSectionRow>
+          <ToggleField
+            label="Only type into WoW"
+            description="Discord, a browser or any other window gets nothing."
+            checked={!!cfg.wow_only}
+            onChange={(v) => change("wow_only", v)}
+          />
+        </PanelSectionRow>
       </PanelSection>
 
       <PanelSection title="Listening">
@@ -271,6 +334,42 @@ function Content() {
           <ButtonItem layout="below" description="Records 3 s and says how loud it came in." onClick={() => micTest()}>
             Test microphone
           </ButtonItem>
+        </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Writing">
+        <PanelSectionRow>
+          <DropdownItem
+            label="Text style"
+            description={(status.styles.find((x) => x[0] === cfg.style) || ["", "", ""])[2]}
+            rgOptions={status.styles.map(([data, label]) => ({ data, label }))}
+            selectedOption={cfg.style || "normal"}
+            onChange={(o) => change("style", o.data)}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Numbers as digits"
+            description={'"pull in ten" is typed "pull in 10".'}
+            checked={!!cfg.digits}
+            onChange={(v) => change("digits", v)}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <TextField
+            label="Word swaps"
+            description="What it hears = what it types, commas between: them = dem, you = ya"
+            value={swaps ?? (cfg.swaps || []).join(", ")}
+            onChange={(e) => setSwaps(e.target.value)}
+            onBlur={() => {
+              if (swaps === null) return;
+              change(
+                "swaps",
+                swaps.split(",").map((w) => w.trim()).filter((w) => w),
+              );
+              setSwaps(null);
+            }}
+          />
         </PanelSectionRow>
       </PanelSection>
 

@@ -187,15 +187,21 @@ def _tones(kind):
 def finish_why(raw, prompt=None, hotwords=None, wow_words=True, custom=(), lang="en"):
     """(pure) What an engine heard -> (the line to type, why nothing / None).
     Whisper's prompt echoed back word for word is dropped, then clean_text,
-    then (WoW words on) the game's words put right - for every engine."""
+    then (WoW words on) the game's words put right - for every engine. A line
+    that came out in the wrong script (12-17: Russian heard as English) is dropped."""
+    import cf_text
     import wow_vocab
     if prompt and wow_vocab.is_prompt_echo(raw, prompt, hotwords):
         return "", "the prompt heard back (not speech)"
     text = core.clean_text(raw, lang)
     if not text:
         return "", ("nothing recognised" if not str(raw or "").strip() else "only noise tags / symbols")
+    if cf_text.wrong_script(text, lang):
+        return "", "came out in another language, not %s" % core.LANGUAGE_NAME.get(lang, lang)
     if wow_words and lang == "en":  # (the WoW word fixes are English)
         text = core.clean_text(wow_vocab.correct(text, custom))
+    elif wow_words:
+        text = core.clean_text(wow_vocab.correct_other(text, lang, custom), lang)
     return text, None
 
 
@@ -247,10 +253,14 @@ def better(with_prompt, with_prob, plain, plain_prob):
 class Engine:
     """One loaded speech model. recognize(audio16k) -> raw text."""
 
-    def __init__(self, name, report=None, lang="en"):
+    def __init__(self, name, report=None, lang="en", target=None):
         self.name = name
         # (English-only engines always hear English)
         self.lang = "en" if (name.endswith(".en") or name == core.MOONWOW) else (lang or "en")
+        # (3.10: live translation - the language the words are typed in; Whisper
+        # translates into English, Canary between English and the European languages)
+        self.target = target if core.can_translate(self.lang, target, name) else None
+        self.out_lang = self.target or self.lang
         self.report = report  # (status lines while a model downloads)
         self.kind = {core.PARAKEET: "parakeet", core.MOONWOW: "moonshine", "canary": "onnx_asr",
                      "gigaam": "onnx_asr", "moonshine-ja": "moonshine_lang", "moonshine-zh": "moonshine_lang"}.get(name, "whisper")
@@ -304,8 +314,13 @@ class Engine:
 
     def prompt(self, wow_words=True, custom=()):
         """(initial_prompt, hotwords) for these settings, made once. Parakeet takes none: (None, None)."""
-        if self.kind != "whisper" or getattr(self, "lang", "en") != "en":
+        if self.kind != "whisper" or getattr(self, "target", None):
             return None, None
+        if getattr(self, "lang", "en") != "en":
+            # (3.10: the WoW words for other languages - a short prompt of the English
+            # game words players say inside their own language)
+            import wow_vocab
+            return wow_vocab.other_prompt(self.lang, custom if wow_words else ()) if wow_words else None, None
         key = (bool(wow_words), tuple(custom or ()))
         if key not in self._prompts:
             import wow_vocab
@@ -328,7 +343,8 @@ class Engine:
 
     def _decode(self, audio, prompt, hotwords):
         """One Whisper pass: (text, mean log-probability or None, seconds of speech or None)."""
-        options = dict(language=getattr(self, "lang", "en"), beam_size=1, without_timestamps=True, condition_on_previous_text=False,
+        options = dict(language=getattr(self, "lang", "en"), beam_size=1,
+                       task="translate" if getattr(self, "target", None) == "en" else "transcribe", without_timestamps=True, condition_on_previous_text=False,
                        initial_prompt=prompt, no_speech_threshold=0.5, log_prob_threshold=-1.2,
                        # (a pass the model isn't sure of is tried again warmer; the last try, at
                        # 0.6, drops the prompt - so a prompt that confuses it can't win)
@@ -386,13 +402,15 @@ class Engine:
         if self.kind == "onnx_asr":
             if self.name == "canary":
                 lang = getattr(self, "lang", "en")
-                return self.model.recognize(audio, sample_rate=RATE, language=lang, target_language=lang, pnc=True) or ""
+                return self.model.recognize(audio, sample_rate=RATE, language=lang,
+                                            target_language=getattr(self, "out_lang", lang), pnc=True) or ""
             return self.model.recognize(audio, sample_rate=RATE) or ""
         if self.kind == "moonshine":
             return self.model.transcribe(audio, sample_rate=RATE) or ""
-        text, prob, speech = self._decode(audio, prompt or (core.WOW_WORDS if getattr(self, "lang", "en") == "en" else None), hotwords)
+        english = getattr(self, "lang", "en") == "en" and not getattr(self, "target", None)
+        text, prob, speech = self._decode(audio, prompt or (core.WOW_WORDS if english else None), hotwords)
         self.last.update(logprob=prob, speech=speech)
-        if not prompt or prompt == core.WOW_WORDS:
+        if not prompt or prompt == core.WOW_WORDS or not english:
             return text
         why = suspicious(text, speech, prompt, hotwords)
         if not why and not self.cross_always():
@@ -491,7 +509,7 @@ def try_phrase(voice, mic_name, seconds, level, done):
                 done("", "the speech engine is still loading")
                 return
             raw = engine.recognize(audio, None, None)
-            text, _why = finish_why(raw, None, None, voice.wow_words, voice.custom_words, getattr(engine, "lang", "en"))
+            text, _why = finish_why(raw, None, None, voice.wow_words, voice.custom_words, getattr(engine, "out_lang", getattr(engine, "lang", "en")))
             done(text, None)
         except Exception as err:
             done("", str(err))
@@ -529,6 +547,7 @@ class Voice:
         self.custom_words = ()   # the player's own (character, guild, friends)
         self.lang = "en"         # the language spoken (12-16)
         self.model_lang = None
+        self.target = None       # 3.10: typed in another language (live translation)
 
     def set_words(self, on, custom=()):
         """WoW words on / off and the player's own words (from the settings)."""
@@ -536,15 +555,16 @@ class Voice:
         self.wow_words = bool(on)
         self.custom_words = tuple(wow_vocab.clean_custom(list(custom or ())))
 
-    def set_language(self, lang):
+    def set_language(self, lang, target=None):
         self.lang = lang if lang in core.LANGUAGE_NAME else "en"
+        self.target = target if target in core.LANGUAGE_NAME and target != self.lang else None
 
     def load(self, name, fallback=True):
         """Loads the engine on a worker thread. A load that fails falls back
         to Fastest; a load stuck for over 4 minutes (10-18: the first
         Parakeet download hung and nothing ever retried) is retried once,
         then Fastest."""
-        if self.model is not None and self.model_name == name and self.model_lang == self.lang and not self.loading:
+        if self.model is not None and self.model_name == name and self.model_lang == (self.lang, self.target) and not self.loading:
             return
         if self.loading and self.loading_name == name and time.time() - self.loading_since < 240:
             return
@@ -556,12 +576,12 @@ class Voice:
             try:
                 self.status("Speech engine: loading %s (the first time it downloads, 75 MB - 600 MB; keep the app open)..." % core.MODELS.get(name, name))
                 import numpy as np
-                lang = self.lang
-                engine = Engine(name, self.status, lang)
+                lang, target = self.lang, self.target
+                engine = Engine(name, self.status, lang, target)
                 engine.recognize(np.zeros(RATE, dtype=np.float32))  # warm-up
                 if self.loading_since != attempt:
                     return  # (a newer load took over)
-                self.model, self.model_name, self.model_lang = engine, name, lang
+                self.model, self.model_name, self.model_lang = engine, name, (lang, target)
                 self.status("Speech engine: ready (%s)" % core.MODELS.get(name, name))
                 ok = True
             except Exception as err:
@@ -583,7 +603,7 @@ class Voice:
             self.retried = True
             self.loading = False
             self.load(retry, fallback=True)
-        elif not self.loading and (self.model is None or self.model_name != name):
+        elif not self.loading and (self.model is None or self.model_name != name or self.model_lang != (self.lang, self.target)):
             self.load(name)
 
     # ---- the microphone ----
@@ -697,7 +717,7 @@ class Voice:
                 prompt, hotwords = engine.prompt(wow_words, custom)
                 raw = engine.recognize(audio, prompt, hotwords)
                 last = dict(getattr(engine, "last", {}) or {})
-                text, why = finish_why(raw, prompt, hotwords, wow_words, custom, getattr(engine, "lang", "en"))
+                text, why = finish_why(raw, prompt, hotwords, wow_words, custom, getattr(engine, "out_lang", getattr(engine, "lang", "en")))
             except Exception as err:
                 self.status("Couldn't turn that into text: %s" % err)
                 why = "error: %r" % (err,)

@@ -37,6 +37,13 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 - **Always listening** - on with a wired or USB headset (catches your first word); off with Bluetooth.
 - **Show the words on screen** - shows what it heard near the bottom (WoW must be windowed or borderless).
 - **WoW words** - on. Add your characters, guild and friends under **My words**.
+- **Only type into WoW** - on if you also use Discord or a browser: when WoW isn't the window in front, nothing is typed anywhere.
+
+**Writing** (3.10)
+- **Text style** - *Normal* (as heard), *No full stops*, or *Casual*: all lowercase, no punctuation ("ready to pull in 10" instead of "Ready to pull in ten.").
+- **Numbers as digits** - on: "pull in ten" is typed "pull in 10", "twenty five gold" is "25 gold" ("that one" stays a word).
+- **Word swaps** - your own: one per line, `what it hears = what it types` (`them = dem`, `you = ya`, `are you = r u`). **Add troll talk** fills in a fun set.
+- **Type it in** - live translation: speak your language, it's typed in another. Any language into English (Whisper), and English to and from Deutsch, Nederlands, Svenska, Français, Español, Italiano, Português and Русский (Canary, about 1 s). It's machine translation: short, simple lines come out best. Say the channel first in the language you speak ("Groep, ...") - it's translated along with the line.
 
 **Engine**
 | Engine | Speed (after you let go) | Notes |
@@ -50,23 +57,26 @@ On our WoW test set (281 spoken lines, six voices and accents): Fast WoW 7.7% wo
 
 ## Languages
 
-**Language and microphone > Change** picks the language you speak: English, Deutsch, Nederlands, Français, Español, Italiano, Português, Русский, 中文, 한국어, 日本語. For each language the engines are ranked on 90 spoken WoW chat lines (three native voices), and the recommended one is picked for you:
+**Language and microphone > Change** picks the language you speak: English, Deutsch, Nederlands, Svenska, Français, Español, Italiano, Português, Русский, 中文, 한국어, 日本語. For each language the engines are ranked on 90 spoken WoW chat lines (three native voices), and the recommended one is picked for you:
 
 | Language | Recommended | Errors | Wait | Most accurate (slower) |
 |---|---|---|---|---|
 | English | Fast WoW | 7.7% | 0.2 s | Whisper small 7.0%, 1.1 s |
 | Deutsch | Parakeet | 3.9% | 0.5 s | Whisper medium 3.3%, 3.3 s |
-| Nederlands | Whisper turbo | 7.5% | 4.2 s | Faster: Whisper small 14.0%, 1.1 s; Parakeet 17.8%, 0.4 s |
+| Nederlands | Whisper small | 8.5% | 1.1 s | Whisper turbo 7.5%, 4.2 s; faster: Parakeet 11.4%, 0.4 s |
+| Svenska | Whisper small | 16.2% | 1.4 s | Whisper turbo 12.9%, 6.2 s; faster: Parakeet 21.3%, 0.5 s |
 | Français | Parakeet | 7.2% | 0.5 s | Whisper turbo 6.4%, 5.2 s |
 | Español | Parakeet | 5.1% | 0.4 s | Whisper turbo 4.0%, 5.2 s |
 | Italiano | Canary | 3.5% | 0.8 s | Whisper turbo 0.6%, 5.0 s |
-| Português | Parakeet | 10.5% | 0.5 s | Whisper turbo 7.1%, 6.8 s |
+| Português | Whisper small | 7.8% | 1.3 s | Whisper turbo 7.1%, 6.8 s |
 | Русский | GigaAM | 8.2% | 0.2 s | Whisper turbo 5.4%, 9.1 s |
 | 中文 | Moonshine | 27.3%* | 0.1 s | Whisper turbo 23.9%*, 8.6 s |
 | 한국어 | Whisper small | 5.8%* | 1.2 s | Whisper turbo 3.7%*, 8.0 s |
 | 日本語 | Moonshine | 11.9%* | 0.3 s | Whisper turbo 10.4%*, 5.1 s |
 
-\* character errors. "Say the channel first" and "cancel" work in every language ("Gruppe, wir sind bereit" goes to party). The WoW word fixes are English only for now.
+3.10: the WoW words now help other languages too (a short prompt of the game words players say, and for Dutch / Swedish a fix pass) - Whisper small went from 16% to 10% errors in Dutch, 13% to 8% in French, 8% to 5% in Italian, 12% to 8% in Portuguese. The Dutch and Swedish fixes were made from these same test lines, so expect a bit less in real chat.
+
+\* character errors. "Say the channel first" and "cancel" work in every language ("Gruppe, wir sind bereit" goes to party). With **WoW words** on, Dutch and Swedish also get the game's English names put right ("hardstone" -> hearthstone, "iron forge" -> Ironforge, "Orgrimar" -> Orgrimmar); other languages keep their own game names.
 
 **Microphone:** your headset's USB dongle or a wired mic. Avoid Bluetooth "Hands-Free" mics - they drop the game's sound to phone-call quality.
 

@@ -228,6 +228,13 @@ class Pads(threading.Thread):
                 self.out.put(("overlay", "(cancelled)"))
                 self.cancel_until = time.time() + 1.0
                 return
+            if config.get("talk_wow_only") and not wow_in_front():
+                # (3.10, mottigejean: it typed into Discord) only WoW gets the words
+                core.note("talk button down: WoW isn't in front (%s) - nothing done" % front_title())
+                self.out.put(("overlay", "(WoW isn't in front - nothing typed)"))
+                self.blocked_press = True
+                return
+            self.blocked_press = False
             started = self.voice.start(config.get("talk_mic"))
             core.note("talk button down (channel %s): microphone %s, open chat %s"
                       % (channel, "on" if started else "DID NOT START", open_chat))
@@ -241,9 +248,19 @@ class Pads(threading.Thread):
 
         if time.time() < getattr(self, "cancel_until", 0):
             return  # (the release of the cancelling tap)
+        if getattr(self, "blocked_press", False):
+            self.blocked_press = False
+            return
 
         def type_text(text):
-            line = core.route_text(text, channel, config.get("talk_language", "en")) if text else None
+            import cf_text
+            how, digits, swaps, out_lang = core.write_settings(config)
+            line = core.route_text(text, channel, out_lang) if text else None
+            line = cf_text.write_line(line, how, digits, swaps, out_lang) if line else None
+            if line and config.get("talk_wow_only") and not wow_in_front():
+                core.note("heard %r but WoW isn't in front any more (%s): not typed" % (text, front_title()))
+                self.out.put(("overlay", "(WoW isn't in front - not typed)"))
+                return
             core.note("heard %r -> typing %r (send it: %s)" % (text, line, config.get("talk_send", False)))
             if line:
                 grace = config.get("talk_grace", 2) if config.get("talk_send", False) else 0
@@ -285,6 +302,48 @@ class Pads(threading.Thread):
         with self.lock:
             self.mapper.release_all()
             self.mapper.config = config
+
+
+# (raketjan in #cf-voice: a "trollerizer") the fun set Word swaps can add
+TROLL_SWAPS = ["the = da", "them = dem", "they = dey", "this = dis", "that = dat", "you = ya", "your = ur",
+               "are = r", "going to = gonna", "want to = wanna", "my = me", "yes = yarr", "hello = oi"]
+
+
+def _front_process():
+    """(exe name, window title) of the window in front (Windows only)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
+        hwnd = user32.GetForegroundWindow()
+        title = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(ctypes.c_void_p(hwnd), title, 256)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+        exe = ""
+        if h:
+            buf = ctypes.create_unicode_buffer(520)
+            size = wintypes.DWORD(520)
+            if kernel32.QueryFullProcessImageNameW(ctypes.c_void_p(h), 0, buf, ctypes.byref(size)):
+                exe = os.path.basename(buf.value)
+            kernel32.CloseHandle(ctypes.c_void_p(h))
+        return exe, title.value
+    except Exception:
+        return "", ""
+
+
+def wow_in_front():
+    """WoW (Wow.exe, WowClassic.exe ...) is the window in front."""
+    exe, title = _front_process()
+    return core.is_wow_window(exe, title)
+
+
+def front_title():
+    exe, title = _front_process()
+    return "%s - %s" % (exe or "?", title or "?")
 
 
 def list_controllers():
@@ -578,9 +637,12 @@ def main_window():
     always_var = tk.BooleanVar(value=config.get("talk_always", False))
     sounds_var = tk.BooleanVar(value=config.get("talk_sounds", True))
     overlay_var = tk.BooleanVar(value=config.get("talk_overlay", True))
+    wowonly_var = tk.BooleanVar(value=config.get("talk_wow_only", False))
+    digits_var = tk.BooleanVar(value=config.get("talk_digits", True))
 
     def options_changed(*_):
         config["talk_open_chat"], config["talk_send"], config["talk_close"] = bool(open_var.get()), bool(send_var.get()), bool(close_var.get())
+        config["talk_wow_only"], config["talk_digits"] = bool(wowonly_var.get()), bool(digits_var.get())
         config["talk_always"], config["talk_sounds"], config["talk_overlay"] = bool(always_var.get()), bool(sounds_var.get()), bool(overlay_var.get())
         save()
         voice.set_always(config["talk_always"], config.get("talk_mic"))
@@ -595,7 +657,8 @@ def main_window():
     b = body(page)
     toggles(b, [("Open chat when I press it", open_var, None),
                 ("Send it when I let go", send_var, "Off: the line waits in chat until you send it"),
-                ("Close chat after sending", close_var, None)])
+                ("Close chat after sending", close_var, None),
+                ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing")])
     _, right = cf_ui.row(b, C, "Wait before sending")
     grace_box = ttk.Combobox(right, values=["0 s", "0.25 s", "0.5 s", "0.75 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"], state="readonly", width=7)
     grace_box.set("%g s" % config.get("talk_grace", 2))
@@ -656,6 +719,87 @@ def main_window():
     _, right = cf_ui.row(b, C, "My words", "Your characters, guild, friends")
     ttk.Button(right, style="Ghost.TButton", text="Edit", command=my_words).pack(side="right")
 
+    # (3.10, #cf-voice feedback 12-17) how the words are written
+    import cf_text
+    section(page, "Writing")
+    b = body(page)
+    _, right = cf_ui.row(b, C, "Text style", "Casual: all lowercase, no punctuation")
+    style_box = ttk.Combobox(right, values=[n for _, n, _ in cf_text.STYLES], state="readonly", width=14)
+    style_box.set(cf_text.STYLE_NAME.get(config.get("talk_style", "normal"), "Normal"))
+    style_box.pack(side="right")
+
+    def style_changed(*_):
+        for k, n, sub in cf_text.STYLES:
+            if n == style_box.get():
+                config["talk_style"] = k
+                status_var.set("Text style: %s - %s." % (n, sub))
+        save()
+
+    style_box.bind("<<ComboboxSelected>>", style_changed)
+    toggles(b, [("Numbers as digits", digits_var, "\"pull in ten\" is typed \"pull in 10\"")])
+
+    def swaps_editor():
+        win = tk.Toplevel(root)
+        win.title("Word swaps")
+        win.configure(bg=C["bg"])
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, wraplength=400, justify="left",
+                 text="Swap words before they're typed, one per line: what it hears = what it types. "
+                      "e.g.  them = dem,  you = ya,  are you = r u").pack(anchor="w", **pad)
+        box = tk.Text(win, width=40, height=12, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=6)
+        box.insert("1.0", chr(10).join(config.get("talk_swaps", [])))
+        box.pack(fill="both", expand=True, **pad)
+
+        def troll():
+            box.insert("end", ("" if not box.get("1.0", "end").strip() else chr(10)) + chr(10).join(TROLL_SWAPS))
+
+        def ok():
+            config["talk_swaps"] = ["%s = %s" % (a, b_) for a, b_ in cf_text.parse_swaps(box.get("1.0", "end"))]
+            save()
+            win.destroy()
+            status_var.set("Word swaps: %d saved." % len(config["talk_swaps"]))
+
+        buttons = tk.Frame(win, bg=C["bg"])
+        buttons.pack(fill="x", **pad)
+        ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
+        ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Add troll talk", style="Ghost.TButton", command=troll).pack(side="right")
+
+    _, right = cf_ui.row(b, C, "Word swaps", "Your own: them = dem, you = ya ...")
+    ttk.Button(right, style="Ghost.TButton", text="Edit", command=swaps_editor).pack(side="right")
+    _, right = cf_ui.row(b, C, "Type it in", "Live translation: say it in your language, typed in another")
+    tr_box = ttk.Combobox(right, state="readonly", width=18)
+    tr_box.pack(side="right")
+
+    def tr_refresh():
+        lang = config.get("talk_language", "en")
+        names = ["Same as I speak"] + [core.LANGUAGE_NAME[c] for c in core.translate_targets(lang)]
+        tr_box.configure(values=names)
+        target = config.get("talk_translate")
+        if target not in core.translate_targets(lang):
+            config["talk_translate"] = target = None
+        tr_box.set(core.LANGUAGE_NAME[target] if target else names[0])
+
+    def tr_changed(*_):
+        pick = tr_box.get()
+        target = None
+        for c, n in core.LANGUAGES:
+            if n == pick:
+                target = c
+        config["talk_translate"] = target
+        save()
+        voice.set_language(config.get("talk_language", "en"), target)
+        eng = core.engine_to_load(config)
+        voice.load(eng)
+        show_language(flash=True)
+        status_var.set(("Live translation: you speak %s, it's typed in %s (with %s)." % (
+            core.LANGUAGE_NAME[config.get("talk_language", "en")], pick, core.ENGINE_SHORT.get(eng, eng)))
+            if target else "Typed in the language you speak.")
+
+    tr_box.bind("<<ComboboxSelected>>", tr_changed)
+    tr_refresh()
+
     section(page, "Language and microphone")
     b = body(page)
     # (12-16) language + engine: one summary row; Change opens the language picker
@@ -672,6 +816,10 @@ def main_window():
         m = core.RANKING.get(lang, {}).get(eng)
         lang_detail.configure(text=("%.1f%% errors  \u00b7  %.1f s after you let go%s" % (m[0], m[1], "  \u00b7  \u2605 recommended" if eng == core.best_engine(lang) else ""))
                               if m else "Not tested on WoW lines yet")
+        target = config.get("talk_translate")
+        if target and core.translate_engine(lang, target, eng):
+            using = core.engine_to_load(config)
+            lang_detail.configure(text="Typed in %s  \u00b7  translated by %s" % (core.LANGUAGE_NAME[target], core.ENGINE_SHORT.get(using, using)))
         if flash:
             seq = [C["blue2"], C["blue"], C["ink"]]
             for i, col in enumerate(seq):
@@ -679,9 +827,10 @@ def main_window():
 
     def apply_language(lang, eng):
         config["talk_language"], config["talk_model"] = lang, eng
-        voice.set_language(lang)
+        tr_refresh()
+        voice.set_language(lang, config.get("talk_translate"))
         save()
-        voice.load(eng)
+        voice.load(core.engine_to_load(config))
         show_language(flash=True)
 
     if config["talk_model"] not in core.engines_for(config.get("talk_language", "en")):
@@ -878,8 +1027,8 @@ def main_window():
                                                             if text else "Heard nothing.")))
     pads.voice = voice
     voice.set_words(config.get("wow_words", True), config.get("custom_words", []))
-    voice.set_language(config.get("talk_language", "en"))
-    voice.load(config["talk_model"])
+    voice.set_language(config.get("talk_language", "en"), config.get("talk_translate"))
+    voice.load(core.engine_to_load(config))
     if config.get("talk_always"):
         voice.set_always(True, config.get("talk_mic"))
     talk_label()
@@ -937,7 +1086,7 @@ def main_window():
             overlay_hide()
         tick["n"] = tick.get("n", 0) + 1
         if tick["n"] % 100 == 0:  # (every 5 s: a stuck engine load is retried)
-            voice.ensure_loaded(config["talk_model"])
+            voice.ensure_loaded(core.engine_to_load(config))
         root.after(50, poll)
 
     def closing():

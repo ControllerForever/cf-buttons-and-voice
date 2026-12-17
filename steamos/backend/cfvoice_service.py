@@ -29,7 +29,32 @@ GRACES = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5]
 # (the same names and defaults as the Windows app's talk_* settings)
 DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}], "language": "en", "engine": "",
             "open_chat": True, "send": False, "close": False, "grace": 2, "always": False, "sounds": True,
-            "overlay": True, "wow_words": True, "custom_words": [], "mic": ""}
+            "overlay": True, "wow_words": True, "custom_words": [], "mic": "",
+            # (3.10, #cf-voice feedback: the same as the Windows app's talk_style / talk_digits /
+            # talk_swaps / talk_translate / talk_wow_only)
+            "style": "normal", "digits": True, "swaps": [], "translate": "", "wow_only": False}
+RELEASES = "https://api.github.com/repos/ControllerForever/cf-buttons-and-voice/releases/latest"
+ZIP_URL = "https://github.com/ControllerForever/cf-buttons-and-voice/releases/latest/download/cf-voice.zip"
+
+
+def core_config(cfg):
+    """(pure) Our settings under the Windows app's names, for the shared helpers."""
+    return {"talk_language": cfg.get("language", "en"), "talk_model": cfg.get("engine"),
+            "talk_translate": cfg.get("translate") or None, "talk_style": cfg.get("style", "normal"),
+            "talk_digits": cfg.get("digits", True), "talk_swaps": cfg.get("swaps") or []}
+
+
+def newer(latest, mine):
+    """(pure) "3.10" is newer than "3.9" (numbers, not letters)."""
+    def parts(v):
+        out = []
+        for p in str(v or "").lstrip("vV").split("."):
+            digits = "".join(ch for ch in p if ch.isdigit())
+            out.append(int(digits) if digits else 0)
+        return out
+    a, b = parts(latest), parts(mine)
+    n = max(len(a), len(b))
+    return a + [0] * (n - len(a)) > b + [0] * (n - len(b))
 
 
 def migrate(data):
@@ -55,6 +80,7 @@ class Service:
         self.cancel_until = 0
         self.announce = None     # a language just picked: greet it once it's ready
         self.typer = queue.Queue()
+        self.update = None       # {"latest": "3.11"} when GitHub has a newer version
         self.load()
 
     # ---- settings
@@ -74,6 +100,10 @@ class Service:
             self.cfg["language"] = "en"
         if self.cfg["engine"] not in core.engines_for(self.cfg["language"]):
             self.cfg["engine"] = core.best_engine(self.cfg["language"])
+        if self.cfg["translate"] not in core.translate_targets(self.cfg["language"]):
+            self.cfg["translate"] = ""
+        if self.cfg["style"] not in ("normal", "nostop", "casual"):
+            self.cfg["style"] = "normal"
 
     def save(self):
         os.makedirs(SETTINGS_DIR, exist_ok=True)
@@ -92,9 +122,9 @@ class Service:
         import deck_input
         self.cf_voice, self.deck_input = cf_voice, deck_input
         self.voice = cf_voice.Voice(self.on_voice_status, lambda text, took: None)
-        self.voice.set_language(self.cfg["language"])
+        self.voice.set_language(self.cfg["language"], self.cfg["translate"] or None)
         self.voice.set_words(self.cfg["wow_words"], self.cfg["custom_words"])
-        self.voice.load(self.cfg["engine"])
+        self.voice.load(core.engine_to_load(core_config(self.cfg)))
         if self.cfg["always"]:
             self.voice.set_always(True, self.cfg["mic"] or None)
         self.rebuild_combos()
@@ -102,6 +132,26 @@ class Service:
         self.reader.start()
         threading.Thread(target=self.type_loop, daemon=True).start()
         threading.Thread(target=self.watch, daemon=True).start()
+        threading.Thread(target=self.update_loop, daemon=True).start()
+
+    # ---- updates (3.10, roldion: "an auto update feature on Decky")
+    def check_update(self):
+        """Asks GitHub for the newest version; self.update = {"latest", "url"} when it's newer."""
+        import urllib.request
+        try:
+            req = urllib.request.Request(RELEASES, headers={"User-Agent": "cf-voice-deck", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                tag = json.loads(r.read().decode("utf-8")).get("tag_name", "")
+            self.update = {"latest": tag.lstrip("vV"), "url": ZIP_URL} if newer(tag, core.VERSION) else None
+        except Exception as err:
+            self.log("update check failed: %s" % (err,))
+        return self.update
+
+    def update_loop(self):
+        time.sleep(20)  # (after the Deck has its network)
+        while True:
+            self.check_update()
+            time.sleep(6 * 3600)
 
     def stop(self):
         if self.reader:
@@ -141,7 +191,7 @@ class Service:
                         self.state = "ready"
                 elif self.state == "loading":
                     self.state = "error"
-            if self.announce and v.model is not None and not v.loading and v.model_lang == self.announce:
+            if self.announce and v.model is not None and not v.loading and (v.model_lang or (None,))[0] == self.announce:
                 lang, self.announce = self.announce, None
                 hello, sample, _color = core.LANG_INFO.get(lang, ("Hello", "", ""))
                 if self.cfg["sounds"]:
@@ -218,6 +268,12 @@ class Service:
             self.cancel_until = time.time() + 1.0
             self.talking = (index, channel, False)
             return
+        if cfg.get("wow_only"):
+            import deck_inject
+            if not deck_inject.wow_in_front():
+                self.talking = (index, channel, False)
+                self.show("(WoW isn't in front - nothing typed)")
+                return
         started = self.voice.start(cfg["mic"] or None)
         self.talking = (index, channel, started)
         if started:
@@ -241,7 +297,16 @@ class Service:
         def type_text(text):
             took = time.time() - t
             self.last_heard = text or "(nothing)"
-            line = core.route_text(text, channel, cfg["language"]) if text else None
+            import cf_text
+            how, digits, swaps, out_lang = core.write_settings(core_config(cfg))
+            line = core.route_text(text, channel, out_lang) if text else None
+            line = cf_text.write_line(line, how, digits, swaps, out_lang) if line else None
+            if line and cfg.get("wow_only"):
+                import deck_inject
+                if not deck_inject.wow_in_front():
+                    self.show("(WoW isn't in front - not typed)")
+                    self.set_state("ready", "WoW isn't in front: not typed")
+                    return
             if not line:
                 if cfg["open_chat"]:
                     self.do(("keys", ("escape",)))
@@ -338,7 +403,11 @@ class Service:
             mics = [name for _i, name in self.cf_voice.microphones()] if self.voice else []
         except Exception:
             pass
-        return {"state": self.state, "message": self.message, "heard": self.last_heard, "line": self.last_line,
+        import cf_text
+        return {"update": self.update, "styles": [[k, n, sub] for k, n, sub in cf_text.STYLES],
+                "targets": [[c, core.LANGUAGE_NAME[c]] for c in core.translate_targets(lang)],
+                "engine_used": core.engine_to_load(core_config(self.cfg)),
+                "state": self.state, "message": self.message, "heard": self.last_heard, "line": self.last_line,
                 "controller": bool(self.reader and self.reader.path), "config": self.cfg, "version": core.VERSION,
                 "channels": [[k, label] for k, label, _p in core.CHANNELS],
                 "languages": [[code, name, core.LANG_INFO.get(code, ("", "", ""))[0]] for code, name in core.LANGUAGES],
@@ -355,17 +424,32 @@ class Service:
             if value not in core.LANGUAGE_NAME:
                 return False
             self.cfg["engine"] = core.best_engine(value)
+            if self.cfg["translate"] not in core.translate_targets(value):
+                self.cfg["translate"] = ""
             if v:
-                v.set_language(value)
-                v.load(self.cfg["engine"])
+                v.set_language(value, self.cfg["translate"] or None)
+                v.load(core.engine_to_load(core_config(self.cfg)))
                 self.announce = value
                 self.state = "loading"
         elif key == "engine":
             if value not in core.engines_for(self.cfg["language"]):
                 return False
             if v:
-                v.load(value)
+                v.load(core.engine_to_load(core_config(self.cfg)))
                 self.state = "loading"
+        elif key == "translate":
+            if value and value not in core.translate_targets(self.cfg["language"]):
+                return False
+            self.cfg["translate"] = value or ""
+            if v:
+                v.set_language(self.cfg["language"], value or None)
+                v.load(core.engine_to_load(core_config(self.cfg)))
+                self.state = "loading"
+        elif key == "style" and value not in ("normal", "nostop", "casual"):
+            return False
+        elif key == "swaps":
+            import cf_text
+            self.cfg["swaps"] = ["%s = %s" % (a, b) for a, b in cf_text.parse_swaps(value if isinstance(value, list) else str(value or ""))]
         elif key in ("wow_words", "custom_words") and v:
             v.set_words(self.cfg["wow_words"], self.cfg["custom_words"])
         elif key in ("always", "mic") and v:

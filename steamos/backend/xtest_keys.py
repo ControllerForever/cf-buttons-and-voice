@@ -1,6 +1,7 @@
 """Presses keys in the focused X window with XTEST (run as the player, not root).
 
     python3 xtest_keys.py enter|paste|escape [enter|paste|escape ...]
+    python3 xtest_keys.py focus   -> prints the focused window's class and name (3.10)
 
 Uses the system's libX11 / libXtst through ctypes (no packages). Refuses when
 no window has focus. Exit 0 = done, 2 = no display / focus, 3 = no XTEST.
@@ -11,6 +12,52 @@ import sys
 import time
 
 KEYSYMS = {"enter": 0xFF0D, "escape": 0xFF1B, "control": 0xFFE3, "v": 0x0076}
+
+
+class _ClassHint(ctypes.Structure):
+    _fields_ = [("res_name", ctypes.c_char_p), ("res_class", ctypes.c_char_p)]
+
+
+def focus_info():
+    """'class|name' of the focused window (or the nearest parent that has them);
+    exit 2 when there is no display / focus."""
+    x11 = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
+    x11.XGetClassHint.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_ClassHint)]
+    x11.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_char_p)]
+    x11.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+                               ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint)]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        return 2
+    try:
+        focus, revert = ctypes.c_ulong(0), ctypes.c_int(0)
+        x11.XGetInputFocus(dpy, ctypes.byref(focus), ctypes.byref(revert))
+        win = focus.value
+        if win in (0, 1):
+            return 2
+        for _ in range(8):
+            hint, name = _ClassHint(), ctypes.c_char_p()
+            got = x11.XGetClassHint(dpy, win, ctypes.byref(hint))
+            x11.XFetchName(dpy, win, ctypes.byref(name))
+            cls = (hint.res_class or b"").decode(errors="replace") if got else ""
+            title = (name.value or b"").decode(errors="replace")
+            if cls or title:
+                print("%s|%s" % (cls, title))
+                return 0
+            root, parent, kids, n = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p(), ctypes.c_uint()
+            if not x11.XQueryTree(dpy, win, ctypes.byref(root), ctypes.byref(parent), ctypes.byref(kids), ctypes.byref(n)):
+                break
+            if not parent.value or parent.value == root.value:
+                break
+            win = parent.value
+        print("|")
+        return 0
+    finally:
+        x11.XCloseDisplay(dpy)
 
 
 def main(actions):
@@ -61,4 +108,6 @@ def main(actions):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["focus"]:
+        sys.exit(focus_info())
     sys.exit(main([a for a in sys.argv[1:] if a in ("enter", "paste", "escape")]))

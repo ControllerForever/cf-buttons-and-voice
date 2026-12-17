@@ -14,15 +14,17 @@ It's a [Decky Loader](https://decky.xyz) plugin and the Steam Deck twin of the W
    and press **Install**. (Or download `cf-voice.zip` and use **Install Plugin from ZIP File**.)
 5. Open **CF Voice** in the Decky list. The first time it downloads its speech model (Fast WoW for English, about 300 MB) - wait for **Ready**.
 
-**Updating:** do step 4 again - the link always gets the newest version.
+**Updating:** from 3.10 on, CF Voice checks GitHub for a newer version (when you open it, and every 6 hours) and shows **Update to X** at the top: press it and confirm Decky's prompt. Your settings stay. (Or do step 4 again - the link always gets the newest version.)
 
 ## Use
 
-- **Language:** pick yours under **Language > I speak** (English, Deutsch, Nederlands, Français, Español, Italiano, Português, Русский, 中文, 한국어, 日本語). The best engine for it is picked for you; **Speech engine** lists them best first (times were measured on a PC - a Deck takes a bit longer). **Try it** shows what it hears.
+- **Language:** pick yours under **Language > I speak** (English, Deutsch, Nederlands, Svenska, Français, Español, Italiano, Português, Русский, 中文, 한국어, 日本語). The best engine for it is picked for you; **Speech engine** lists them best first (times were measured on a PC - a Deck takes a bit longer). **Try it** shows what it hears.
 - **Talk buttons:** L4 to start with. **+ Add talk button** for more (each speaks to its own channel), **Change button** / **Remove** for each. Close the menu, hold the button (or a combo like L1 + R1), then let go. Pick a button that does nothing in the game - in Steam Input, leave that back button unbound.
 - **Speaks to:** Group (auto) = raid / instance chat / party / say for the group you're in (Controller Forever's `/cfchat`). Whisper target = your target or the last person who whispered you (`/cfw`). Or Say, Party, Raid, Guild...
 - Say the channel first to switch: "party ready", "raid pull in ten", "whisper on my way". Say "cancel" to throw a line away.
-- **Sending:** Open chat when I press it, Send it when I let go (off = the line waits in chat for you to check), Wait before sending (tap your talk button in that time to throw the line away), Close chat after sending.
+- **Sending:** Open chat when I press it, Send it when I let go (off = the line waits in chat for you to check), Wait before sending (tap your talk button in that time to throw the line away), Close chat after sending, Only type into WoW (in Desktop Mode, Discord or a browser in front gets nothing).
+- **Type it in:** live translation - speak your language, typed in another (any language into English; English to and from the European languages).
+- **Writing:** Text style (Normal / No full stops / Casual = lowercase, no punctuation), Numbers as digits ("pull in 10"), Word swaps (`them = dem, you = ya`).
 - **Listening:** Always listening (wired / USB mic: catches the first word), Sound cues, Show the words on screen (a Steam notification with each line), Microphone, Test microphone.
 - **Words:** WoW words (zones, spells, LFG / OOM... spelt the game's way) and Your own words (characters, guild, friends).
 

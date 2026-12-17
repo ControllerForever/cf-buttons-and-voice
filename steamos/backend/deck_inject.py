@@ -91,6 +91,31 @@ def paste(line, log=print):
     log("pasted a line (%d chars)" % len(line))
 
 
+def front_window():
+    """(class, title) of the focused window on the game's display, or None if it can't be read."""
+    try:
+        r = _run_as(_user(), [_py(), "-I", os.path.join(HERE, "xtest_keys.py"), "focus"], timeout=3)
+        if r.returncode:
+            return None
+        cls, _, title = r.stdout.decode(errors="replace").strip().partition("|")
+        return cls, title
+    except Exception:
+        return None
+
+
+def wow_in_front():
+    """(3.10: Only type into WoW) WoW has focus. When the window can't be read
+    (Game Mode may show none), it counts as WoW: only another app we can see
+    (Discord, a browser in Desktop Mode) stops the typing."""
+    got = front_window()
+    if not got or not (got[0] or got[1]):
+        return True
+    import cf_backbuttons_core as core
+    cls, title = got
+    return (core.is_wow_window(cls if cls.lower().endswith(".exe") else "", title)
+            or "wow" in cls.lower() or "world of warcraft" in title.lower())
+
+
 def say(line, send=True, close=False, log=print):
     """Opens chat, pastes `line`, and sends it (or leaves it to check)."""
     keys("enter")

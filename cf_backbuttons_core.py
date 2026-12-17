@@ -133,10 +133,10 @@ MODELS.update({"small": "Whisper small (multilingual)", "medium": "Whisper mediu
                "large-v3-turbo": "Whisper turbo (multilingual)",
                "canary": "Canary 1B (NVIDIA, European languages)", "gigaam": "GigaAM v3 (Russian)",
                "moonshine-ja": "Moonshine (Japanese)", "moonshine-zh": "Moonshine (Chinese)"})
-CANARY_LANGS = {"en", "de", "nl", "fr", "es", "it", "pt", "ru"}
+CANARY_LANGS = {"en", "de", "nl", "fr", "es", "it", "pt", "ru", "sv"}
 
 # Languages the app hears. (code, name shown, engines that can do it)
-LANGUAGES = [("en", "English"), ("de", "Deutsch"), ("nl", "Nederlands"), ("fr", "Fran\u00e7ais"), ("es", "Espa\u00f1ol"),
+LANGUAGES = [("en", "English"), ("de", "Deutsch"), ("nl", "Nederlands"), ("sv", "Svenska"), ("fr", "Fran\u00e7ais"), ("es", "Espa\u00f1ol"),
              ("it", "Italiano"), ("pt", "Portugu\u00eas"), ("ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"),
              ("zh", "\u4e2d\u6587"), ("ko", "\ud55c\uad6d\uc5b4"), ("ja", "\u65e5\u672c\u8a9e")]
 LANGUAGE_NAME = dict(LANGUAGES)
@@ -145,6 +145,7 @@ LANG_INFO = {
     "en": ("Hello", "Party, ready to pull", "#4aa8ff"),
     "de": ("Hallo", "Gruppe, wir sind bereit", "#e0b04a"),
     "nl": ("Hoi", "Groep, we zijn klaar", "#ff9f43"),
+    "sv": ("Hej", "Grupp, vi \u00e4r redo", "#ffd54f"),
     "fr": ("Bonjour", "Groupe, on y va", "#6c8cff"),
     "es": ("Hola", "Grupo, estamos listos", "#ff8a5c"),
     "it": ("Ciao", "Gruppo, siamo pronti", "#5fd38d"),
@@ -158,27 +159,33 @@ ENGINE_SHORT = {"tiny.en": "Whisper tiny", "base.en": "Whisper base", "small.en"
                 "moonshine-wow": "Fast WoW", "parakeet": "Parakeet", "small": "Whisper small",
                 "medium": "Whisper medium", "large-v3-turbo": "Whisper turbo", "canary": "Canary",
                 "gigaam": "GigaAM", "moonshine-ja": "Moonshine", "moonshine-zh": "Moonshine"}
-PARAKEET_LANGS = {"en", "de", "nl", "fr", "es", "it", "pt", "ru"}
+PARAKEET_LANGS = {"en", "de", "nl", "fr", "es", "it", "pt", "ru", "sv"}
 NO_SPACE_LANGS = {"zh", "ja"}
 
 
 # (12-16) Measured on our WoW test lines (work/voice-bench): per language,
 # engine -> (error %, seconds after you let go). WER, or CER for zh / ja / ko.
+# (3.10, 12-17: Whisper small nl / fr / it / pt and Parakeet nl scaled by the gain the
+# new WoW words prompt / fix pass gave on the same clips - work/voice-bench/ml/bp_results_1217.txt;
+# medium / turbo get the prompt too but weren't measured again)
 RANKING = {
     "en": {MOONWOW: (7.7, 0.19), "small.en": (7.0, 1.13), PARAKEET: (9.4, 0.41)},
     "de": {"medium": (3.3, 3.31), PARAKEET: (3.9, 0.45), "large-v3-turbo": (3.9, 5.17), "small": (4.1, 1.38), "canary": (4.5, 0.87)},
-    "nl": {"large-v3-turbo": (7.5, 4.21), "medium": (10.9, 3.07), "small": (14.0, 1.14), PARAKEET: (17.8, 0.41), "canary": (18.0, 0.56)},
-    "fr": {"large-v3-turbo": (6.4, 5.16), PARAKEET: (7.2, 0.45), "canary": (7.5, 0.88), "medium": (8.8, 2.75), "small": (13.9, 1.26)},
+    "nl": {"large-v3-turbo": (7.5, 4.21), "medium": (10.9, 3.07), "small": (8.5, 1.14), PARAKEET: (11.4, 0.41), "canary": (18.0, 0.56)},
+    # (3.10, 12-17: Svenska, 90 lines from 3 ElevenLabs Swedish voices; small and Parakeet
+    # with the WoW words prompt / fixes - those fixes come from these lines, so optimistic)
+    "sv": {"large-v3-turbo": (12.9, 6.20), "small": (16.2, 1.41), "medium": (17.7, 4.05), PARAKEET: (21.3, 0.45), "canary": (25.1, 0.62)},
+    "fr": {"large-v3-turbo": (6.4, 5.16), PARAKEET: (7.2, 0.45), "canary": (7.5, 0.88), "medium": (8.8, 2.75), "small": (8.2, 1.26)},
     "es": {"large-v3-turbo": (4.0, 5.17), "medium": (4.6, 3.00), PARAKEET: (5.1, 0.44), "small": (5.6, 1.26), "canary": (6.0, 0.89)},
-    "it": {"large-v3-turbo": (0.6, 5.00), "medium": (1.6, 2.76), "canary": (3.5, 0.77), PARAKEET: (5.3, 0.48), "small": (7.6, 1.26)},
-    "pt": {"large-v3-turbo": (7.1, 6.78), "canary": (10.3, 0.71), "medium": (10.3, 2.72), PARAKEET: (10.5, 0.52), "small": (11.4, 1.26)},
+    "it": {"large-v3-turbo": (0.6, 5.00), "medium": (1.6, 2.76), "canary": (3.5, 0.77), PARAKEET: (5.3, 0.48), "small": (4.4, 1.26)},
+    "pt": {"large-v3-turbo": (7.1, 6.78), "canary": (10.3, 0.71), "medium": (10.3, 2.72), PARAKEET: (10.5, 0.52), "small": (7.8, 1.26)},
     "ru": {"large-v3-turbo": (5.4, 9.09), "medium": (6.3, 2.89), "gigaam": (8.2, 0.21), PARAKEET: (8.8, 0.50), "canary": (9.1, 0.74), "small": (13.2, 1.26)},
     "zh": {"large-v3-turbo": (23.9, 8.61), "moonshine-zh": (27.3, 0.11), "medium": (34.6, 3.01), "small": (41.1, 1.25)},
     "ko": {"large-v3-turbo": (3.7, 8.01), "medium": (4.9, 3.11), "small": (5.8, 1.24)},
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.9"
+VERSION = "3.10"
 
 WAIT_COST = 2.0  # % errors a second of waiting is worth, for "recommended"
 
@@ -229,6 +236,59 @@ def engines_for(lang):
         out.append("moonshine-" + lang)
     return out
 
+# (3.10, #cf-voice 12-17: "Language 1 > Language 2 ... live translations!")
+# Speak one language, type another. Whisper (small / medium) translates any
+# language into English; Canary translates between English and the European
+# languages it knows, both ways.
+TRANSLATE_WHISPER = ("small", "medium")
+
+
+def translate_targets(lang):
+    """(pure) The languages a line said in `lang` can be typed in (besides itself)."""
+    if lang == "en":
+        return sorted(CANARY_LANGS - {"en"}, key=lambda c: [k for k, _ in LANGUAGES].index(c))
+    return ["en"]
+
+
+def can_translate(lang, target, engine):
+    """(pure) This engine can type `lang` speech as `target`."""
+    if not target or target == lang:
+        return False
+    if engine == "canary":
+        return lang in CANARY_LANGS and target in CANARY_LANGS and "en" in (lang, target)
+    return target == "en" and lang != "en" and engine in TRANSLATE_WHISPER
+
+
+def translate_engine(lang, target, chosen=None):
+    """(pure) The engine to load to type `lang` as `target` (None: not possible).
+    Canary where it can (fast, both ways); else Whisper - the player's own pick
+    if it can, else small."""
+    if not target or target == lang:
+        return None
+    if can_translate(lang, target, "canary"):
+        return "canary"
+    if can_translate(lang, target, chosen):
+        return chosen
+    if can_translate(lang, target, "small"):
+        return "small"
+    return None
+
+
+def engine_to_load(config):
+    """(pure) The engine the app loads for these settings (translation picks its own)."""
+    lang = config.get("talk_language", "en")
+    target = config.get("talk_translate")
+    eng = translate_engine(lang, target, config.get("talk_model")) if target else None
+    return eng or config.get("talk_model") or best_engine(lang)
+
+
+def typed_language(config):
+    """(pure) The language the words come out in (routing, fixes)."""
+    lang = config.get("talk_language", "en")
+    target = config.get("talk_translate")
+    return target if target and translate_engine(lang, target, config.get("talk_model")) else lang
+
+
 # Chat channels a talk button can speak to: what goes in front of the words.
 # (Group and Whisper target are Controller Forever's own commands - the
 # addon knows your group and your target: raid / instance / party / say,
@@ -252,6 +312,9 @@ VOICE_CHANNELS_BY_LANG = {
            "guild": "guild", "instance": "instance", "instantie": "instance", "schreeuw": "yell", "schreeuwen": "yell",
            "antwoord": "reply", "antwoorden": "reply", "algemeen": "general", "fluister": "target",
            "fluisteren": "target", "whisper": "target"},
+    "sv": {"s\u00e4g": "say", "s\u00e4ga": "say", "grupp": "party", "gruppen": "party", "raid": "raid",
+           "guild": "guild", "gille": "guild", "gillet": "guild", "instans": "instance", "skrik": "yell", "ropa": "yell",
+           "svara": "reply", "svar": "reply", "allm\u00e4n": "general", "viska": "target", "whisper": "target"},
     "fr": {"dire": "say", "groupe": "party", "raid": "raid", "guilde": "guild", "instance": "instance", "crier": "yell",
            "r\u00e9pondre": "reply", "g\u00e9n\u00e9ral": "general", "chuchoter": "target", "murmurer": "target"},
     "es": {"decir": "say", "di": "say", "grupo": "party", "banda": "raid", "raid": "raid", "hermandad": "guild",
@@ -280,7 +343,8 @@ VOICE_CHANNELS_BY_LANG = {
 }
 CANCEL_WORDS_BY_LANG = {
     "de": ("abbrechen", "vergiss es", "egal"),
-    "nl": ("annuleren", "annuleer", "laat maar", "vergeet het"), "fr": ("annuler", "laisse tomber", "oublie"),
+    "nl": ("annuleren", "annuleer", "laat maar", "vergeet het"),
+    "sv": ("avbryt", "gl\u00f6m det", "strunta i det"), "fr": ("annuler", "laisse tomber", "oublie"),
     "es": ("cancelar", "olv\u00eddalo", "da igual"), "it": ("annulla", "lascia perdere", "lascia stare"),
     "pt": ("cancelar", "esquece", "deixa pra l\u00e1"),
     "ru": ("\u043e\u0442\u043c\u0435\u043d\u0430", "\u043e\u0442\u043c\u0435\u043d\u0438\u0442\u044c", "\u0437\u0430\u0431\u0443\u0434\u044c"),
@@ -503,8 +567,37 @@ def load_config(path=None):
             "wow_words": data.get("wow_words") is not False,
             "custom_words": _clean_words(data.get("custom_words")),
             "talk_mic": data.get("talk_mic") if isinstance(data.get("talk_mic"), str) else None,
+            # (3.10, #cf-voice feedback 12-17) how the words are written, live translation,
+            # typing only into WoW
+            "talk_style": data.get("talk_style") if data.get("talk_style") in ("normal", "nostop", "casual") else "normal",
+            "talk_digits": data.get("talk_digits") is not False,
+            "talk_swaps": _clean_swaps(data.get("talk_swaps")),
+            "talk_translate": data.get("talk_translate") if data.get("talk_translate") in LANGUAGE_NAME else None,
+            "talk_wow_only": data.get("talk_wow_only") is True,
             # (12-15: the Back Buttons part is folded away unless shown, or back buttons are set up)
             "show_back_buttons": data["show_back_buttons"] if isinstance(data.get("show_back_buttons"), bool) else bool(buttons)}
+
+
+def _clean_swaps(swaps):
+    """The player's own word swaps from the settings: ["them = dem", ...]."""
+    import cf_text
+    return ["%s = %s" % (a, b) for a, b in cf_text.parse_swaps(swaps if isinstance(swaps, list) else [])]
+
+
+def is_wow_window(exe, title=""):
+    """(pure) The window in front is WoW: its program is Wow*.exe (Wow, WowClassic,
+    WowB...) or, where the program can't be read, its title is World of Warcraft."""
+    name = os.path.basename(str(exe or "")).lower()
+    if name:
+        return name.startswith("wow") and name.endswith(".exe") or name in ("wow", "wowclassic")
+    return str(title or "").strip().lower() == "world of warcraft"
+
+
+def write_settings(config):
+    """(pure) The settings for cf_text.write_line: (style, digits, swaps, language)."""
+    import cf_text
+    return (config.get("talk_style", "normal"), config.get("talk_digits", True),
+            cf_text.parse_swaps(config.get("talk_swaps") or []), typed_language(config))
 
 
 def _clean_words(words):

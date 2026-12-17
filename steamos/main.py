@@ -110,6 +110,9 @@ class Plugin:
     async def try_it(self):
         return await self._call("try_it")
 
+    async def check_update(self):
+        return await self._call("check_update", timeout=20)
+
     async def _unload(self):
         p = self.proc
         if not p:

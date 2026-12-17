@@ -12,7 +12,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(HERE)  # the Windows app's folder: shared modules
-SHARED = ["cf_moonwow.py", "cf_voice.py", "cf_backbuttons_core.py", "wow_vocab.py", "wow_english.py"]
+SHARED = ["cf_moonwow.py", "cf_voice.py", "cf_text.py", "cf_backbuttons_core.py", "wow_vocab.py", "wow_english.py"]
 NAME = "cf-voice"
 
 

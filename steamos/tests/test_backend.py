@@ -69,5 +69,22 @@ class Settings(unittest.TestCase):
         self.assertEqual(pressed, [1])
 
 
+class Feedback310(unittest.TestCase):
+    def test_new_settings(self):
+        for k in ("style", "digits", "swaps", "translate", "wow_only"):
+            self.assertIn(k, svc.DEFAULTS)
+        cfg = dict(svc.DEFAULTS, language="en", engine="moonshine-wow", translate="de", style="casual")
+        c = svc.core_config(cfg)
+        self.assertEqual(svc.core.engine_to_load(c), "canary")
+        self.assertEqual(svc.core.write_settings(c)[0], "casual")
+        self.assertEqual(svc.core.write_settings(c)[3], "de")
+
+    def test_newer(self):
+        self.assertTrue(svc.newer("v3.10", "3.9"))
+        self.assertTrue(svc.newer("3.11", "3.10"))
+        self.assertFalse(svc.newer("3.10", "3.10"))
+        self.assertFalse(svc.newer("v3.9", "3.10"))
+        self.assertFalse(svc.newer("", "3.10"))
+
 if __name__ == "__main__":
     unittest.main()
