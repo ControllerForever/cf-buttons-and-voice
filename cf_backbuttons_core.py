@@ -78,7 +78,8 @@ def parse_axes(mapping):
     out = {}
     if not isinstance(mapping, dict):
         return out
-    for name in ("lefttrigger", "righttrigger"):
+    # (3.11: the sticks too, for the virtual controller's copy)
+    for name in ("lefttrigger", "righttrigger", "leftx", "lefty", "rightx", "righty"):
         value = mapping.get(name)
         m = re.match(r"a(\d+)", str(value or ""))
         if m:
@@ -400,6 +401,10 @@ WOW_WORDS =("Say. Yell. Shout. Party. Raid. Guild. General. Group. Whisper. Canc
 # buttons) F1 - F24 can be talk buttons too: device KEYBOARD, button = the
 # key's Windows code.
 KEYBOARD = "keyboard"
+ACTS_KEYS = ("lt", "rt", "ltrt", "lb", "rb", "lbrb", "ltlb", "rtrb", "ltrb", "rtlb")  # (cf_mirror.ACTS)
+# (3.11) a mark on every key press this app sends, so its own keyboard hook can tell them from
+# keys other programs (iCUE...) send for a paddle
+OUR_KEYS = 0x43465643  # "CFVC"
 F_KEYS = dict((0x70 + i, "F%d" % (i + 1)) for i in range(24))
 
 # (12-16, Italian in #cf-voice: "just let me bind a keyboard button") any
@@ -440,6 +445,13 @@ def key_is_spare(vk):
     and the mouse side buttons. Others still type or do their own job - the
     app keeps them out of the game while they're talk buttons."""
     return 0x7C <= vk <= 0x87 or vk in MOUSE_KEYS
+
+
+def key_is_paddle_key(vk):
+    """(pure, 3.11) a key a paddle program (iCUE, Steam Input...) would send: F keys, the numpad,
+    mouse side buttons. Learning a back button takes only these, never letters typed meanwhile
+    (owner 12-17: Set Up Paddles picked up "S" and "O")."""
+    return vk in F_KEYS or vk in MOUSE_KEYS or 0x60 <= vk <= 0x6F
 
 
 def key_is_swallowed(vk):
@@ -549,6 +561,12 @@ def load_config(path=None):
         data = {}
     buttons = []
     for b in data.get("buttons", []) if isinstance(data, dict) else []:
+        # (3.11) a keyboard key back button (iCUE paddle) has no key of its own: it acts as modifiers
+        if (isinstance(b, dict) and b.get("guid") == KEYBOARD and isinstance(b.get("button"), int)
+                and (b.get("acts") in ACTS_KEYS or b.get("acts") == "")):
+            buttons.append({"guid": KEYBOARD, "device": "Keyboard", "button": b["button"], "key": None,
+                            "name": str(b.get("name", "")), "acts": b["acts"]})
+            continue
         if (isinstance(b, dict) and isinstance(b.get("guid"), str) and isinstance(b.get("button"), int)
                 and b.get("key") in KEYS):
             e = {"guid": b["guid"], "device": str(b.get("device", "")), "button": b["button"],
@@ -559,6 +577,9 @@ def load_config(path=None):
                     e[what + "_key"], e[what + "_name"] = b[what + "_key"], b[what + "_name"]
             if b.get("toggle") is True and "long_key" not in e and "double_key" not in e:
                 e["toggle"] = True
+            # (3.11) acts as LT / RT / LT + LB ... on the virtual controller
+            if b.get("acts") in ACTS_KEYS:
+                e["acts"] = b["acts"]
             buttons.append(e)
     data = data if isinstance(data, dict) else {}
     talks = []
@@ -601,6 +622,7 @@ def load_config(path=None):
             "long_ms": _num(data.get("long_ms"), 150, 2000, 400),
             "double_ms": _num(data.get("double_ms"), 100, 1000, 250),
             "close_to_tray": data.get("close_to_tray") is True,
+            "virtual_pad": data.get("virtual_pad") is True,
             "show_gyro": data.get("show_gyro") is True,
             "gyro_mode": data.get("gyro_mode") if data.get("gyro_mode") in ("off", "always", "rt", "lt", "button", "toggle") else "off",
             "gyro_button": _clean_gyro_button(data.get("gyro_button")),
@@ -858,7 +880,7 @@ def windows_sender():
         items = []
         for vk, scan, flags in ((0x11, 0x1D, 0), (0x56, 0x2F, 0), (0x56, 0x2F, KEYEVENTF_KEYUP), (0x11, 0x1D, KEYEVENTF_KEYUP)):
             inp = INPUT(type=1)
-            inp.u.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)
+            inp.u.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=OUR_KEYS)
             items.append(inp)
         arr = (INPUT * len(items))(*items)
         done = sent("paste (Ctrl+V)", len(items), user32.SendInput(len(items), arr, ctypes.sizeof(INPUT)))
@@ -881,7 +903,7 @@ def windows_sender():
             for unit in units:
                 for flags in (KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP):
                     inp = INPUT(type=1)
-                    inp.u.ki = KEYBDINPUT(wVk=0, wScan=unit, dwFlags=flags, time=0, dwExtraInfo=0)
+                    inp.u.ki = KEYBDINPUT(wVk=0, wScan=unit, dwFlags=flags, time=0, dwExtraInfo=OUR_KEYS)
                     items.append(inp)
         if items:
             arr = (INPUT * len(items))(*items)
@@ -892,7 +914,7 @@ def windows_sender():
     def tap(vk, scan):
         for flags in (0, KEYEVENTF_KEYUP):
             inp = INPUT(type=1)
-            inp.u.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)
+            inp.u.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=OUR_KEYS)
             sent("key %d" % vk, 1, user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)))
 
     def send(key, down):
@@ -911,7 +933,7 @@ def windows_sender():
             return tap(0x1B, 0x01)
         vk, scan = KEYS[key]
         inp = INPUT(type=1)
-        inp.u.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=0 if down else KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)
+        inp.u.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=0 if down else KEYEVENTF_KEYUP, time=0, dwExtraInfo=OUR_KEYS)
         user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
     send.user32, send.kernel32 = user32, kernel32

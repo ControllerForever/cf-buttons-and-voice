@@ -14,20 +14,27 @@ import threading
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x100, 0x101, 0x104, 0x105
 LLKHF_INJECTED = 0x10
+OUR_KEYS = 0x43465643  # (cf_backbuttons_core.OUR_KEYS: the app's own key presses)
 
 
 class KeyHook(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True)
         self.watch = frozenset()  # keys to swallow (set by the app)
+        self.watch_any = frozenset()  # (3.11) keys to swallow even when another program sent them
         self.down = set()
         self.lock = threading.Lock()
         self.ok = False
 
+    def set_watch_any(self, keys):
+        self.watch_any = frozenset(keys)
+        with self.lock:
+            self.down &= set(self.watch) | set(self.watch_any)
+
     def set_watch(self, keys):
         self.watch = frozenset(keys)
         with self.lock:
-            self.down &= set(self.watch)
+            self.down &= set(self.watch) | set(self.watch_any)
 
     def held(self):
         with self.lock:
@@ -60,7 +67,10 @@ class KeyHook(threading.Thread):
                 if code == 0:
                     k = ctypes.cast(lparam, ctypes.POINTER(KBD)).contents
                     vk = k.vkCode
-                    if vk in self.watch and not (k.flags & LLKHF_INJECTED):
+                    # (3.11: keys in watch_any are held back even when another program sent them -
+                    # iCUE sends a Scuf paddle's key that way - but never the app's own, which carry its mark)
+                    mine = k.dwExtraInfo == OUR_KEYS
+                    if (vk in self.watch and not (k.flags & LLKHF_INJECTED)) or (vk in self.watch_any and not mine):
                         with self.lock:
                             if wparam in (WM_KEYDOWN, WM_SYSKEYDOWN):
                                 self.down.add(vk)

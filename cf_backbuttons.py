@@ -47,6 +47,8 @@ class Pads(threading.Thread):
         self.learning = False
         self.stopping = False
         self.lock = threading.Lock()
+        self.mirror = None         # (3.11: cf_mirror.Mirror while the virtual controller is on)
+        self.virtual_ids = set()   # (its own joystick ids: never read back)
         self.gyro_held = False     # (3.11: the gyro button held / toggled on)
         self.gyro_toggled = False
 
@@ -66,7 +68,9 @@ class Pads(threading.Thread):
         while not self.stopping:
             with self.lock:
                 busy = self.mapper.busy()
-            event = pygame.event.wait(8 if busy else 50)
+            # (3.11: keys acting as modifiers on the virtual pad are looked at every 5 ms)
+            fast = self.mirror is not None and self.mirror.on()
+            event = pygame.event.wait(5 if fast else 8 if busy else 50)
             with self.lock:
                 for key in self.mapper.tick(time.monotonic()):
                     self.out.put(("press", "", "", key))
@@ -94,16 +98,25 @@ class Pads(threading.Thread):
         if sys.platform != "win32":
             return
         import ctypes
-        learning = self.learning == "talk"
+        learning = self.learning in ("talk", "button", "wizard")
         if self.hook is None:
             import cf_keyhook
             self.hook = cf_keyhook.KeyHook()
             self.hook.start()
-        talk_keys = core.keyboard_talk_keys(self.mapper.config)
+        config = self.mapper.config
+        talk_keys = core.keyboard_talk_keys(config)
+        # (3.11, owner: iCUE sends a Scuf paddle as a KEY - "a KEYBOARD press first then the
+        # CONTROLLER modifier of choice") keys acting as LT / RT / LT + LB... on the virtual pad
+        acts = {b["button"]: b for b in config.get("buttons", [])
+                if b.get("guid") == core.KEYBOARD and b.get("acts") and isinstance(b.get("button"), int)}
+        mirror_on = self.mirror is not None and self.mirror.on()
         swallow = set() if learning else set(vk for vk in talk_keys if core.key_is_swallowed(vk))
         if swallow != set(self.hook.watch):
             self.hook.set_watch(swallow)
-        watch = list(core.TALK_KEYS) if learning else talk_keys
+        swallow_any = set() if learning or not mirror_on else set(acts)
+        if swallow_any != set(self.hook.watch_any):
+            self.hook.set_watch_any(swallow_any)
+        watch = list(core.TALK_KEYS) if learning else list(talk_keys) + list(acts)
         if not watch and not self.keys_held:
             return
         user32 = ctypes.windll.user32
@@ -119,24 +132,37 @@ class Pads(threading.Thread):
         downs, ups = core.key_changes(self.keys_held, now)
         self.keys_held = now
         for vk in downs:
+            if learning and self.learning in ("button", "wizard") and not core.key_is_paddle_key(vk):
+                continue  # (a letter typed meanwhile is never a paddle)
             if learning:
+                target = self.learning
                 self.learning = False
                 self.learn_armed = False
                 name = core.key_name(vk)
-                core.note("learned the talk key %s" % name)
+                core.note("learned the %s key %s" % ("talk" if target == "talk" else "back button", name))
                 self.out.put(("learned", core.KEYBOARD, "Mouse" if vk in core.MOUSE_KEYS else "Keyboard", vk,
                               "key" if core.key_is_spare(vk) or not core.key_is_swallowed(vk) else "typing",
-                              name, "talk", "none"))
+                              name, target, "none"))
                 return
-            talk = core.is_talk(self.mapper.config, core.KEYBOARD, vk) if self.voice is not None else None
+            if vk in acts:
+                if mirror_on:
+                    self.mirror.hold((core.KEYBOARD, vk), acts[vk]["acts"], True)
+                self.out.put(("held", core.KEYBOARD, "Keyboard", vk, True))
+                continue
+            talk = core.is_talk(config, core.KEYBOARD, vk) if self.voice is not None else None
             if talk:
                 self.talking = (core.KEYBOARD, vk, talk)
-                self.talk(self.mapper.config, True, talk.get("channel", "default"))
+                self.talk(config, True, talk.get("channel", "default"))
         for vk in ups:
+            if vk in acts:
+                if self.mirror is not None:
+                    self.mirror.hold((core.KEYBOARD, vk), acts[vk]["acts"], False)
+                self.out.put(("held", core.KEYBOARD, "Keyboard", vk, False))
+                continue
             if self.talking and self.talking[0] == core.KEYBOARD and self.talking[1] == vk:
                 talk = self.talking[2]
                 self.talking = None
-                self.talk(self.mapper.config, False, talk.get("channel", "default"))
+                self.talk(config, False, talk.get("channel", "default"))
 
     def handle(self, pygame, sdl_controller, event):
         if event.type == pygame.JOYDEVICEADDED:
@@ -150,6 +176,11 @@ class Pads(threading.Thread):
                         axes = core.parse_axes(mapping)
                 except Exception:
                     by_index, axes = {}, {}
+            m = self.mirror
+            if m is not None and m.on() and time.time() - m.started_at < 4 and "xbox 360" in joy.get_name().lower() \
+                    and not self.virtual_ids:
+                self.virtual_ids.add(joy.get_instance_id())  # (our own virtual pad showing up)
+                return
             self.devices[joy.get_instance_id()] = {"guid": joy.get_guid(), "name": joy.get_name(),
                                                    "by_index": by_index, "joy": joy, "axes": axes,
                                                    "buttons": joy.get_numbuttons(), "lt": False, "rt": False}
@@ -167,6 +198,10 @@ class Pads(threading.Thread):
             if not dev:
                 return
             axes = dev.get("axes", {})
+            if self.mirror is not None and self.mirror.on():
+                for name, idx in axes.items():
+                    if idx == event.axis:
+                        self.mirror.axis(name, event.value)
             # (a trigger's axis sits at -1 released, +1 pressed)
             for name, flag in (("lefttrigger", "lt"), ("righttrigger", "rt")):
                 if event.axis == axes.get(name):
@@ -176,6 +211,8 @@ class Pads(threading.Thread):
             if not dev or event.hat != 0:
                 return
             new = core.hat_code(*event.value)
+            if self.mirror is not None and self.mirror.on():
+                self.mirror.hat(new)
             old = dev.get("hat", 0)
             if old and old != new:
                 self.press(dev, core.hat_button(old), False)
@@ -186,6 +223,10 @@ class Pads(threading.Thread):
             dev = self.devices.get(event.instance_id)
             if not dev:
                 return
+            if self.mirror is not None and self.mirror.on():
+                name = dev["by_index"].get(event.button)
+                if name:
+                    self.mirror.button(name, event.type == pygame.JOYBUTTONDOWN)
             self.press(dev, event.button, event.type == pygame.JOYBUTTONDOWN)
 
     def press(self, dev, button, down):
@@ -216,6 +257,14 @@ class Pads(threading.Thread):
             if talk:
                 self.talk(config, down, talk.get("channel", "default"))
                 return
+            # (3.11) a back button acting as LT / RT / LT + LB ... on the virtual controller
+            if self.mirror is not None and self.mirror.on():
+                import cf_binds
+                e = cf_binds.match_entry(config.get("buttons", []), dev["guid"], dev["name"], button)
+                if e and e.get("acts"):
+                    self.mirror.hold((dev["guid"], button), e["acts"], down)
+                    self.out.put(("held", dev["guid"], dev["name"], button, down))
+                    return
             with self.lock:
                 key = self.mapper.button(dev["guid"], button, down, time.monotonic(), dev["name"])
             self.out.put(("held", dev["guid"], dev["name"], button, down))
@@ -1172,6 +1221,8 @@ def main_window():
     bar.pack(fill="x", padx=18, pady=(6, 0))
     bar2 = tk.Frame(back, bg=C["bg"])
     bar2.pack(fill="x", padx=18, pady=(4, 0))
+    # (owner 12-17: Set Up Paddles "nothing happens" - its words showed up by the talk buttons, far above)
+    label(back, var=status_var, fg=C["grn"], wraplength=520).pack(anchor="w", padx=18, pady=(4, 0))
     label(back, var=press_var, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 0))
 
     # timing (Steam Input's long press time / double press gap)
@@ -1193,6 +1244,66 @@ def main_window():
 
     long_box.bind("<<ComboboxSelected>>", times_changed)
     dbl_box.bind("<<ComboboxSelected>>", times_changed)
+
+    # (3.11) virtual controller: back buttons acting as LT / RT / LT + LB ... (Steam Input style)
+    import cf_mirror
+    import cf_hide
+    vrow = tk.Frame(back, bg=C["bg"])
+    vrow.pack(fill="x", padx=18, pady=(8, 0))
+    vpad_var = tk.BooleanVar(value=config.get("virtual_pad", False))
+    cf_ui.toggle_row(vrow, C, art, "Virtual controller", vpad_var, lambda: vpad_changed(),
+                     "For back buttons that act as LT / RT / LT + LB...: WoW gets a copy of your pad")
+    vstat_var = tk.StringVar(value="")
+    vline = tk.Frame(back, bg=C["bg"])
+    vline.pack(fill="x", padx=18)
+    label(vline, var=vstat_var, fg=C["mut"], wraplength=400).pack(side="left")
+    ttk.Button(vline, style="Ghost.TButton", text="Show my controller", command=lambda: (
+        cf_hide.show_all(), vstat_var.set("Hiding is off: WoW sees your real controller again."))).pack(side="right")
+    mirror = cf_mirror.Mirror()
+
+    def vpad_start():
+        exe = os.path.abspath(sys.executable)
+        problem = cf_hide.setup(exe)
+        if problem:
+            vstat_var.set(problem + " Get it from " + cf_hide.DOWNLOAD)
+            return
+        # (the real pads are listed BEFORE the virtual one exists: it must never end up hidden too)
+        paths = cf_hide.pick(cf_hide.gaming())
+        if not mirror.start():
+            vstat_var.set(mirror.problem)
+            return
+        pads.mirror = mirror
+        cf_hide.hide(paths)
+        core.note("virtual controller on; hid %d controller part(s) from games" % len(paths))
+        vstat_var.set("On: WoW sees the virtual controller; your real one is hidden from games while this app "
+                      "runs (%d part%s)." % (len(paths), "" if len(paths) == 1 else "s"))
+
+    def vpad_stop():
+        pads.mirror = None
+        mirror.stop()
+        cf_hide.show_all()
+        vstat_var.set("Off.")
+
+    def vpad_changed():
+        config["virtual_pad"] = bool(vpad_var.get())
+        save()
+        if config["virtual_pad"]:
+            vpad_start()
+        else:
+            vpad_stop()
+
+    def turn_on_vpad():
+        """(owner 12-17: set it up but the modifier didn't work - Virtual Controller was still off)
+        Acts as needs the virtual controller: an Acts as saved turns it on."""
+        if not config.get("virtual_pad"):
+            vpad_var.set(True)
+            vpad_changed()
+
+    globals_box["vpad_stop"] = vpad_stop
+    if config.get("virtual_pad"):
+        root.after(2500, vpad_start)  # (after the real pads are found, so the new one is ours)
+    elif cf_hide.cli() and cf_hide.hidden_now():
+        cf_hide.show_all()  # (left on by a crash: show the real controller again)
     label(back, "Keep this app open while you play (minimised or in the tray is fine). Each press sends ONE key - "
                 "no repeats or strings of keys. Every key here (also a long / double press or two together) is a "
                 "back button slot in WoW: Controller Forever > Back Buttons, set up the slot shown and press it the "
@@ -1222,8 +1333,11 @@ def main_window():
         tree.delete(*tree.get_children())
         for i, b_ in enumerate(config["buttons"]):
             tree.insert("", "end", iid="b%d" % i, values=(
-                b_["name"] + ("  (toggle)" if b_.get("toggle") else ""), b_["key"], extra_text(b_, "long"),
-                extra_text(b_, "double"), "Button %d" % (b_["button"] + 1), b_["device"]))
+                b_["name"] + ("  (toggle)" if b_.get("toggle") else ""),
+                ("acts as " + __import__("cf_mirror").ACT_LABEL[b_["acts"]]) if b_.get("acts") else (b_["key"] or "pick Acts as"),
+                extra_text(b_, "long"),
+                extra_text(b_, "double"), ("Key " + core.key_name(b_["button"])) if b_.get("guid") == core.KEYBOARD
+                else "Button %d" % (b_["button"] + 1), b_["device"]))
         for i, c in enumerate(config.get("chords", [])):
             tree.insert("", "end", iid="c%d" % i, values=(
                 "%s (together)" % c["name"], c["key"], "-", "-", " + ".join(c.get("labels", [])), c.get("device", "")))
@@ -1249,7 +1363,8 @@ def main_window():
         win.transient(root)
         win.grab_set()
         lbl = lambda r, t: tk.Label(win, text=t, fg=C["ink"], bg=C["bg"]).grid(row=r, column=0, sticky="w", **pad)
-        tk.Label(win, text="%s on %s" % (label_ or "Button %d" % (entry["button"] + 1), entry["device"]),
+        tk.Label(win, text="%s on %s" % (label_ or (core.key_name(entry["button"]) if entry.get("guid") == core.KEYBOARD
+                                             else "Button %d" % (entry["button"] + 1)), entry["device"]),
                  fg=C["mut"], bg=C["bg"]).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
         lbl(1, "Back button:")
         mine = [entry.get("name"), entry.get("long_name"), entry.get("double_name")]
@@ -1257,22 +1372,29 @@ def main_window():
         name_box = ttk.Combobox(win, values=slots, width=10, state="readonly")
         name_box.set(entry.get("name") or (slots[0] if slots else "L4"))
         name_box.grid(row=1, column=1, sticky="w", **pad)
-        lbl(2, "Long press:")
+        import cf_mirror
+        lbl(2, "Acts as:")
+        acts_b = ttk.Combobox(win, values=[lab for _, lab, _ in cf_mirror.ACTS], width=14, state="readonly")
+        acts_b.set(cf_mirror.ACT_LABEL.get(entry.get("acts", ""), "Its own key"))
+        acts_b.grid(row=2, column=1, sticky="w", **pad)
+        lbl(3, "Long press:")
         long_b = ttk.Combobox(win, values=["Off"] + slots, width=10, state="readonly")
         long_b.set(entry.get("long_name") or "Off")
-        long_b.grid(row=2, column=1, sticky="w", **pad)
-        lbl(3, "Double press:")
+        long_b.grid(row=3, column=1, sticky="w", **pad)
+        lbl(4, "Double press:")
         dbl_b = ttk.Combobox(win, values=["Off"] + slots, width=10, state="readonly")
         dbl_b.set(entry.get("double_name") or "Off")
-        dbl_b.grid(row=3, column=1, sticky="w", **pad)
+        dbl_b.grid(row=4, column=1, sticky="w", **pad)
         tog = tk.BooleanVar(value=bool(entry.get("toggle")))
         ttk.Checkbutton(win, text="Toggle: press once to hold it down, again to let go", variable=tog).grid(
-            row=4, column=0, columnspan=2, sticky="w", **pad)
+            row=5, column=0, columnspan=2, sticky="w", **pad)
         tk.Label(win, fg=C["dim"], bg=C["bg"], wraplength=360, justify="left",
-                 text="With a long or double press set, a tap is sent when you let go (the app waits to see which "
-                      "it was). Toggle works only without them.").grid(row=5, column=0, columnspan=2, sticky="w", **pad)
+                 text="Acts as LT / RT / LT + LB...: holds those on the virtual controller while you hold the back "
+                      "button (needs Virtual Controller on; long / double press and toggle don't apply then). "
+                      "With a long or double press set, a tap is sent when you let go. Toggle works only without "
+                      "them.").grid(row=6, column=0, columnspan=2, sticky="w", **pad)
         msg = tk.Label(win, fg=C["red"], bg=C["bg"])
-        msg.grid(row=6, column=0, columnspan=2, sticky="w", **pad)
+        msg.grid(row=7, column=0, columnspan=2, sticky="w", **pad)
 
         def ok():
             picks = [name_box.get(), long_b.get(), dbl_b.get()]
@@ -1281,6 +1403,23 @@ def main_window():
                 msg.configure(text="Pick a different slot for each one.")
                 return
             new = entry not in config["buttons"]
+            acts_pick = {lab: k for k, lab, _ in cf_mirror.ACTS}.get(acts_b.get(), "")
+            if entry.get("guid") == core.KEYBOARD:
+                # (a key from iCUE / a keyboard: it can only act as controller buttons)
+                if not acts_pick:
+                    msg.configure(text="A key back button acts as LT / RT / LT + LB...: pick one in Acts as.")
+                    return
+                if new:
+                    config["buttons"].append({"guid": core.KEYBOARD, "device": "Keyboard", "button": entry["button"],
+                                              "key": None, "name": name_box.get(), "acts": acts_pick})
+                else:
+                    entry["name"], entry["acts"] = name_box.get(), acts_pick
+                save()
+                win.destroy()
+                status_var.set("Saved: %s acts as %s on the virtual controller." % (
+                    core.key_name(entry["button"]), cf_mirror.ACT_LABEL[acts_pick]))
+                turn_on_vpad()
+                return
             if new:
                 key = cf_binds.free_key(config)
                 if not key:
@@ -1291,6 +1430,12 @@ def main_window():
             else:
                 target = entry
                 target["name"] = name_box.get()
+            acts = {lab: k for k, lab, _ in cf_mirror.ACTS}.get(acts_b.get(), "")
+            if acts:
+                target["acts"] = acts
+                root.after(100, turn_on_vpad)
+            else:
+                target.pop("acts", None)
             target["toggle"] = bool(tog.get()) and long_b.get() == "Off" and dbl_b.get() == "Off"
             if not target["toggle"]:
                 target.pop("toggle", None)
@@ -1305,8 +1450,8 @@ def main_window():
             status_var.set("Saved. In WoW: Controller Forever > Back Buttons > set up %s%s, pressing it the same way."
                            % (target["name"], (" and " + " / ".join(extra)) if extra else ""))
 
-        ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=7, column=0, **pad)
-        ttk.Button(win, text="Cancel", command=win.destroy).grid(row=7, column=1, **pad)
+        ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=8, column=0, **pad)
+        ttk.Button(win, text="Cancel", command=win.destroy).grid(row=8, column=1, **pad)
 
     def pick_key_and_name(guid, device, button, label_):
         for b_ in config["buttons"]:
@@ -1328,6 +1473,12 @@ def main_window():
         elif (guid, button) in wiz["seen"]:
             status_var.set("That paddle is set up already. Press another one.")
             return wizard_ask()
+        elif guid == core.KEYBOARD:
+            name = wiz["left"].pop(0)
+            config["buttons"].append({"guid": core.KEYBOARD, "device": "Keyboard", "button": button, "key": None,
+                                      "name": name, "acts": ""})
+            wiz["seen"].add((guid, button))
+            save()
         else:
             key = cf_binds.free_key(config)
             if not key:
@@ -1343,7 +1494,10 @@ def main_window():
     def wizard_ask():
         if not wiz["left"]:
             pads.learning = False
-            status_var.set("Paddles done. In WoW: Controller Forever > Back Buttons > set them up (it asks for L4, "
+            keys = [b_["name"] for b_ in config["buttons"] if b_.get("guid") == core.KEYBOARD and not b_.get("acts")]
+            status_var.set(("Paddles done. %s came in as keyboard keys (iCUE): double-click each and pick what it "
+                            "acts as (RT + RB...), then turn Virtual Controller on." % ", ".join(keys)) if keys else
+                           "Paddles done. In WoW: Controller Forever > Back Buttons > set them up (it asks for L4, "
                            "R4, L5, R5 in turn).")
             return
         pads.learning = "wizard"
@@ -1592,6 +1746,8 @@ def main_window():
             pass
         pads.stopping = True
         pads.join(timeout=1)
+        if "vpad_stop" in globals_box and config.get("virtual_pad"):
+            globals_box["vpad_stop"]()
         if "gyro" in globals_box:
             globals_box["gyro"].stopping = True
         if tray_box.get("tray"):
