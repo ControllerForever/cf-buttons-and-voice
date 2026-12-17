@@ -185,7 +185,20 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.10"
+VERSION = "3.11"
+
+
+def newer(latest, mine):
+    """(pure) "3.10" is newer than "3.9" (numbers, not letters). Both apps' update checks use it."""
+    def parts(v):
+        out = []
+        for p in str(v or "").lstrip("vV").split("."):
+            digits = "".join(ch for ch in p if ch.isdigit())
+            out.append(int(digits) if digits else 0)
+        return out
+    a, b = parts(latest), parts(mine)
+    n = max(len(a), len(b))
+    return a + [0] * (n - len(a)) > b + [0] * (n - len(b))
 
 WAIT_COST = 2.0  # % errors a second of waiting is worth, for "recommended"
 

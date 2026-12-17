@@ -539,6 +539,87 @@ def main_window():
     label(head, "Voice Chat", font=("Georgia", 19, "bold")).pack(anchor="w")
     label(head, "Hold a talk button, speak, let go - your words go into WoW chat.", fg=C["mut"]).pack(anchor="w")
 
+    # ---- update bar (3.11, owner 12-17): shows only when GitHub has a newer version
+    import cf_update
+    upd = {"info": None, "busy": False, "msg": None, "shown": False}
+    upd_bar = tk.Frame(page, bg=C["pan"], highlightthickness=1, highlightbackground=C["gold"])
+    upd_var = tk.StringVar(value="")
+    label(upd_bar, var=upd_var, fg=C["ink"], font=("Segoe UI Semibold", 10)).pack(side="left", padx=(10, 6), pady=6)
+    upd_btn = ttk.Button(upd_bar, style="Accent.TButton", text="Update", command=lambda: start_update())
+    upd_btn.pack(side="right", padx=8, pady=4)
+
+    def show_update():
+        info = upd["info"]
+        if not info or upd["busy"]:
+            return
+        upd_var.set("Version %s is out (you have %s)." % (info["latest"], VERSION))
+        upd_btn.configure(text="Update to %s" % info["latest"] if cf_update.can_self_update() else "Open download page",
+                          state="normal")
+        if not upd["shown"]:
+            upd_bar.pack(fill="x", padx=18, pady=(6, 0), after=head)
+            upd["shown"] = True
+
+    def check_loop():
+        time.sleep(5)
+        while True:
+            try:
+                upd["info"] = cf_update.check()
+                if upd["info"]:
+                    core.note("update: %s is out" % upd["info"]["latest"])
+            except Exception as err:
+                core.note("update check failed: %s" % (err,))
+            time.sleep(6 * 3600)
+
+    def start_update():
+        info = upd["info"]
+        if not info or upd["busy"]:
+            return
+        if not cf_update.can_self_update():
+            import webbrowser
+            webbrowser.open(info.get("page") or cf_update.PAGE)
+            return
+        upd["busy"] = True
+        upd_btn.configure(state="disabled", text="Downloading...")
+        upd_var.set("Downloading %s..." % info["latest"])
+
+        def work():
+            exe = cf_update.own_exe()
+            try:
+                new = cf_update.download(info, exe, progress=lambda f: upd.__setitem__("msg", ("pct", f)))
+                upd["msg"] = ("ready", new)
+            except Exception as err:
+                core.note("update download failed: %s" % (err,))
+                upd["msg"] = ("fail", str(err))
+        threading.Thread(target=work, daemon=True).start()
+
+    def update_tick():
+        msg, upd["msg"] = upd["msg"], None
+        if msg and msg[0] == "pct":
+            upd_var.set("Downloading %s... %d%%" % (upd["info"]["latest"], int(msg[1] * 100)))
+        elif msg and msg[0] == "fail":
+            upd["busy"] = False
+            upd_var.set("Update didn't download: %s" % msg[1])
+            upd_btn.configure(state="normal", text="Try again")
+        elif msg and msg[0] == "ready":
+            upd_var.set("Restarting into %s..." % upd["info"]["latest"])
+            try:
+                cf_update.swap(cf_update.own_exe(), msg[1])
+                core.note("update: swapped in %s, restarting" % upd["info"]["latest"])
+                root.after(200, closing)
+            except Exception as err:
+                core.note("update swap failed: %s" % (err,))
+                upd["busy"] = False
+                upd_var.set("Couldn't swap in the new version: %s" % err)
+                upd_btn.configure(state="normal", text="Try again")
+        elif not upd["busy"]:
+            show_update()
+            if cf_update.AUTO and upd["info"]:
+                start_update()
+        root.after(300, update_tick)
+
+    threading.Thread(target=check_loop, daemon=True).start()
+    root.after(300, update_tick)
+
     # ---- last heard: a strip like the one in game
     strip = tk.Frame(page, bg=C["pan"], highlightthickness=1, highlightbackground=C["line"])
     strip.pack(fill="x", padx=18, pady=(8, 0))
@@ -1179,4 +1260,12 @@ if __name__ == "__main__":
     elif "--list" in sys.argv:
         list_controllers()
     else:
+        if "--wait-pid" in sys.argv:  # (3.11: started by an update; the old copy is closing)
+            import cf_update
+            cf_update.wait_for(int(sys.argv[sys.argv.index("--wait-pid") + 1]))
+        try:
+            import cf_update
+            cf_update.tidy()
+        except Exception:
+            pass
         main_window()

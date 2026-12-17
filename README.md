@@ -7,6 +7,8 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 
 **Download:** [Releases](https://github.com/ControllerForever/cf-buttons-and-voice/releases/latest) - get `CFButtonsAndVoice.exe` and run it. No install needed. The app isn't signed, so the first time Windows says "Windows protected your PC": click **More info**, then **Run anyway**. You're welcome to check it on [VirusTotal](https://www.virustotal.com) or build it yourself from this code.
 
+**Updating (from 3.11):** when a new version is out, a gold bar at the top of the window says so. Press **Update to X**: the app downloads the new exe, swaps it in next to the old one and restarts itself, settings kept. (If the exe sits in a folder you can't write to, such as Program Files, the button opens the download page instead.) On 3.10 or older: download the new exe by hand once.
+
 **Steam Deck / SteamOS:** the same app as a Decky Loader plugin, **CF Voice** - same languages, engines and settings, same version number (both update together). Install: [steamos/README.md](steamos/README.md).
 
 ## Quick start (voice)

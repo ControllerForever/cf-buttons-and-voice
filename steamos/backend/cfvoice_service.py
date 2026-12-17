@@ -46,15 +46,7 @@ def core_config(cfg):
 
 def newer(latest, mine):
     """(pure) "3.10" is newer than "3.9" (numbers, not letters)."""
-    def parts(v):
-        out = []
-        for p in str(v or "").lstrip("vV").split("."):
-            digits = "".join(ch for ch in p if ch.isdigit())
-            out.append(int(digits) if digits else 0)
-        return out
-    a, b = parts(latest), parts(mine)
-    n = max(len(a), len(b))
-    return a + [0] * (n - len(a)) > b + [0] * (n - len(b))
+    return core.newer(latest, mine)
 
 
 def migrate(data):

@@ -712,6 +712,64 @@ class Feedback310(unittest.TestCase):
         self.assertEqual(wow_vocab.correct_other("Wir gehen nach Sturmwind.", "de"), "Wir gehen nach Sturmwind.")
 
 
+class WindowsUpdate311(unittest.TestCase):
+    """3.11: the Windows app updates itself from GitHub."""
+
+    def test_newer(self):
+        self.assertTrue(core.newer("v3.11", "3.10"))
+        self.assertTrue(core.newer("3.10", "3.9"))
+        self.assertFalse(core.newer("3.10", "3.10"))
+        self.assertFalse(core.newer("3.9", "3.10"))
+        self.assertTrue(core.newer("3.10.1", "3.10"))
+
+    def test_pick(self):
+        import cf_update
+        rel = {"tag_name": "v9.0", "html_url": "https://x/rel", "assets": [
+            {"name": "cf-voice.zip", "browser_download_url": "https://x/zip", "size": 5},
+            {"name": "CFButtonsAndVoice.exe", "browser_download_url": "https://x/exe", "size": 7}]}
+        self.assertEqual(cf_update.pick(rel, "3.11"), {"latest": "9.0", "url": "https://x/exe", "size": 7, "page": "https://x/rel"})
+        self.assertIsNone(cf_update.pick(dict(rel, tag_name="v3.11"), "3.11"))
+        self.assertIsNone(cf_update.pick(dict(rel, assets=rel["assets"][:1]), "3.11"))
+        self.assertIsNone(cf_update.pick({}, "3.11"))
+
+    def test_whole(self):
+        import cf_update, tempfile
+        d = tempfile.mkdtemp()
+        good, bad = os.path.join(d, "a.exe"), os.path.join(d, "b.exe")
+        open(good, "wb").write(b"MZ" + b"x" * 8)
+        open(bad, "wb").write(b"<html>" + b"x" * 4)
+        self.assertTrue(cf_update.whole(good, 10)[0])
+        self.assertFalse(cf_update.whole(good, 11)[0])
+        self.assertFalse(cf_update.whole(bad, 10)[0])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_swap_running_file(self):
+        """The swap renames an exe while it runs (as ours will be) and keeps one at the name."""
+        import cf_update, shutil, subprocess as sp
+        d = tempfile.mkdtemp()
+        exe, new = os.path.join(d, "app.exe"), os.path.join(d, "app.exe.new")
+        ping = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PING.EXE")
+        shutil.copy(ping, exe)
+        open(new, "wb").write(b"MZnew")
+        running = sp.Popen([exe, "-n", "3", "127.0.0.1"], stdout=sp.DEVNULL)
+        started = []
+        real = sp.Popen
+        sp.Popen = lambda *a, **k: started.append(a[0])
+        try:
+            cf_update.swap(exe, new)
+        finally:
+            sp.Popen = real
+            running.wait()
+        self.assertEqual(open(exe, "rb").read(), b"MZnew")
+        self.assertTrue(os.path.exists(exe + ".old"))
+        self.assertEqual(started[0][:2], [exe, "--wait-pid"])
+
+    def test_alive(self):
+        import cf_update
+        self.assertTrue(cf_update.alive(os.getpid()))
+        self.assertFalse(cf_update.alive(999999))
+
+
 class VoiceSample(unittest.TestCase):
     """The real speech engine on a spoken sample (made with Windows' own
     voice) - no microphone, no keys. Skipped without the sample."""
