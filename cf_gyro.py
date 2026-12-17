@@ -62,7 +62,9 @@ def parse(kind, report):
         if rid != 0x30 or len(r) < 25:
             return None
         # (sensor axes: x = roll, y = pitch, z = yaw)
-        gx, gy, gz = (_i16(r, 19 + 2 * i) / PER_DEG["switch"] for i in range(3))
+        # (each report holds 3 motion samples 5 ms apart: their average is steadier than one)
+        n = 3 if len(r) >= 49 else 1
+        gx, gy, gz = (sum(_i16(r, 19 + 12 * k + 2 * i) for k in range(n)) / n / PER_DEG["switch"] for i in range(3))
         b = r[2]
         # (pitch flipped: checked on the owner's Switch Pro 12-17, up / down felt inverted)
         return {"gyro": (-gy, gz, gx), "battery": {8: 100, 6: 70, 4: 40, 2: 15, 0: 3}.get((b >> 5) << 1, None),
@@ -194,6 +196,26 @@ def mouse_move(dx, dy):
     return ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
+def velocity(rate, cfg):
+    """(pure) deg/s -> pointer speed in px/s (vx, vy), with the still cut-off, axis and invert."""
+    pitch, yaw, roll = rate
+    turn = yaw if cfg.get("gyro_axis", "yaw") == "yaw" else roll
+    still = cfg.get("gyro_still", 0.6)
+    speed = cfg.get("gyro_speed", 16.0)
+    fx = 0.0 if abs(turn) < still else -turn * speed
+    fy = 0.0 if abs(pitch) < still else -pitch * speed
+    if cfg.get("gyro_invert_x"):
+        fx = -fx
+    if cfg.get("gyro_invert_y"):
+        fy = -fy
+    return fx, fy
+
+
+def smooth(old, new, keep=0.35):
+    """(pure) A little of the last speed kept: hand shake evens out, a real turn still comes through."""
+    return old[0] * keep + new[0] * (1 - keep), old[1] * keep + new[1] * (1 - keep)
+
+
 def clamp_into(x, y, rect, edge=2):
     """(pure) A point kept inside rect (left, top, right, bottom), `edge` px in from its sides."""
     if not rect:
@@ -262,6 +284,55 @@ class Gyro(threading.Thread):
         self.bias = Bias()
         self.calibrate_until = 0
         self.rate = (0.0, 0.0, 0.0)
+        self.vel, self.vel_at = (0.0, 0.0), 0.0   # (px/s from the last report)
+        self.mover_started = False
+
+    GLIDE = 0.004  # s between pointer steps (~250 a second): smooth between the pad's ~60 reports
+
+    def glide(self):
+        """Moves the pointer in small steps at the speed the last report gave (3.11, owner: speed 40
+        felt choppy - one big jump per report). A report older than 60 ms = stand still."""
+        ptr = Pointer()
+        rect, rect_at, was_on, last = None, 0.0, False, None
+        fx = fy = 0.0
+        t = time.perf_counter()
+        while not self.stopping:
+            time.sleep(self.GLIDE)
+            now = time.perf_counter()
+            dt, t = min(now - t, 0.03), now
+            wall = time.time()
+            if wall < self.calibrate_until or not self.is_on():
+                was_on, fx, fy = False, 0.0, 0.0
+                continue
+            if wall - self.vel_at > 0.06:  # (no fresh report: the pad went quiet - stand still)
+                fx = fy = 0.0
+                continue
+            if wall - rect_at > 0.5:
+                rect_at = wall
+                rect = ptr.front_rect() if self.in_wow() else None
+            if not was_on:
+                was_on = True
+                if rect and self.config.get("gyro_center", True):
+                    last = middle(rect)
+                    ptr.put(*last)
+                    continue
+                last = None
+            fx += self.vel[0] * dt
+            fy += self.vel[1] * dt
+            dx, dy = int(fx), int(fy)
+            if not (dx or dy):
+                continue
+            fx -= dx
+            fy -= dy
+            cur = ptr.get()
+            # (the real mouse moved it meanwhile: carry on from there)
+            if last is None or abs(cur[0] - last[0]) > 3 or abs(cur[1] - last[1]) > 3:
+                last = cur
+            x, y = last[0] + dx, last[1] + dy
+            if rect and self.config.get("gyro_clamp", True):
+                x, y = clamp_into(x, y, rect)
+            last = (x, y)
+            ptr.put(x, y)
 
     def calibrate(self):
         self.calibrate_until = time.time() + 1.5
@@ -296,8 +367,9 @@ class Gyro(threading.Thread):
             h.set_nonblocking(False)
             self.status = "%s found%s." % (NAMES[kind], " (Bluetooth)" if bluetooth else "")
             last_t, rest, quiet = time.time(), (0.0, 0.0), 0
-            ptr = Pointer() if self.move is None and sys.platform == "win32" else None
-            rect, rect_at, was_on, last = None, 0.0, False, None
+            if self.move is None and sys.platform == "win32" and not self.mover_started:
+                self.mover_started = True
+                threading.Thread(target=self.glide, daemon=True).start()
             while not self.stopping:
                 if not woken and self.config.get("gyro_mode", "off") != "off":
                     wake(kind, h, bluetooth)
@@ -320,35 +392,17 @@ class Gyro(threading.Thread):
                 self.bias.feed(p["gyro"], now, force=calibrating)
                 rate = self.bias.apply(p["gyro"])
                 self.rate = rate
-                if calibrating or not self.is_on():
-                    rest, was_on = (0.0, 0.0), False
+                if calibrating:
+                    self.vel = (0.0, 0.0)
                     continue
-                dx, dy, rest = to_mouse(rate, dt, self.config, rest)
-                if self.move is not None:  # (tests)
-                    if dx or dy:
-                        self.move(dx, dy)
+                if self.move is not None:  # (tests: whole pixels straight from the reports)
+                    if self.is_on():
+                        dx, dy, rest = to_mouse(rate, dt, self.config, rest)
+                        if dx or dy:
+                            self.move(dx, dy)
                     continue
-                if now - rect_at > 0.5:
-                    rect_at = now
-                    rect = ptr.front_rect() if self.in_wow() else None
-                if not was_on:
-                    was_on = True
-                    if rect and self.config.get("gyro_center", True):
-                        last = middle(rect)
-                        ptr.put(*last)
-                        continue
-                    last = None
-                if not (dx or dy):
-                    continue
-                cur = ptr.get()
-                # (the real mouse moved it meanwhile: carry on from there)
-                if last is None or abs(cur[0] - last[0]) > 3 or abs(cur[1] - last[1]) > 3:
-                    last = cur
-                x, y = last[0] + dx, last[1] + dy
-                if rect and self.config.get("gyro_clamp", True):
-                    x, y = clamp_into(x, y, rect)
-                last = (x, y)
-                ptr.put(x, y)
+                self.vel = smooth(self.vel, velocity(rate, self.config))
+                self.vel_at = now
         finally:
             try:
                 h.close()

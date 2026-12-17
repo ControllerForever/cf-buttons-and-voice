@@ -116,11 +116,25 @@ class Gyro312(unittest.TestCase):
         p = cf_gyro.parse("ds4", self.report(64, 0x01, 13, [0, 1638, 0], [(30, 0x15)]))
         self.assertAlmostEqual(p["gyro"][1], 100, delta=0.1)
         self.assertTrue(p["charging"])
-        p = cf_gyro.parse("switch", self.report(49, 0x30, 19, [0, 0, 1425], [(2, 0x80)]))
-        self.assertAlmostEqual(p["gyro"][1], 100, delta=0.1)  # (z = yaw)
-        p = cf_gyro.parse("switch", self.report(49, 0x30, 19, [0, 1425, 0], [(2, 0x80)]))
-        self.assertAlmostEqual(p["gyro"][0], -100, delta=0.1)  # (y = pitch, flipped)
+        import struct
+        r = bytearray(self.report(49, 0x30, 19, [0, 0, 1425], [(2, 0x80)]))
+        struct.pack_into("<hhh", r, 31, 0, 0, 1425)
+        struct.pack_into("<hhh", r, 43, 0, 0, 1425)
+        p = cf_gyro.parse("switch", bytes(r))
+        self.assertAlmostEqual(p["gyro"][1], 100, delta=0.1)  # (z = yaw, all 3 samples)
         self.assertEqual(p["battery"], 100)
+        r = bytearray(49); r[0] = 0x30
+        struct.pack_into("<h", r, 21, 1425)   # (only the first sample moved: a third of it)
+        p = cf_gyro.parse("switch", bytes(r))
+        self.assertAlmostEqual(p["gyro"][0], -100 / 3, delta=0.1)  # (y = pitch, flipped)
+
+    def test_velocity_and_smooth(self):
+        import cf_gyro
+        self.assertEqual(cf_gyro.velocity((0, 10, 0), {"gyro_speed": 40}), (-400, 0))
+        self.assertEqual(cf_gyro.velocity((0, 0.3, 0), {"gyro_speed": 40}), (0, 0))
+        self.assertEqual(cf_gyro.velocity((10, 0, 0), {"gyro_speed": 40, "gyro_invert_y": True}), (0, 400))
+        v = cf_gyro.smooth((0, 0), (100, 0))
+        self.assertTrue(50 < v[0] < 100)
 
     def test_to_mouse(self):
         import cf_gyro
