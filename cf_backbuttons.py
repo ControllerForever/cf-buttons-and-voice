@@ -1260,12 +1260,67 @@ def main_window():
     ttk.Button(vline, style="Ghost.TButton", text="Show my controller", command=lambda: (
         cf_hide.show_all(), vstat_var.set("Hiding is off: WoW sees your real controller again."))).pack(side="right")
     mirror = cf_mirror.Mirror()
+    # (3.11, owner: "Add install button") the two free drivers it needs, one click
+    import cf_drivers
+    inst = {"busy": False, "q": queue.Queue()}
+    inst_btn = ttk.Button(vline, style="Accent.TButton", text="Install Drivers", command=lambda: install_drivers())
+
+    def drivers_shown():
+        miss = cf_drivers.missing() if sys.platform == "win32" else []
+        if miss and not inst["busy"]:
+            inst_btn.pack(side="right", padx=(0, 6))
+        else:
+            inst_btn.pack_forget()
+        return miss
+
+    def install_drivers():
+        if inst["busy"]:
+            return
+        inst["busy"] = True
+        inst_btn.configure(state="disabled")
+
+        def work():
+            problems = cf_drivers.install_missing(lambda t: inst["q"].put(("say", t)))
+            inst["q"].put(("done", problems))
+        threading.Thread(target=work, daemon=True).start()
+
+    def install_tick():
+        try:
+            while True:
+                what, val = inst["q"].get_nowait()
+                if what == "say":
+                    vstat_var.set(val)
+                else:
+                    inst["busy"] = False
+                    inst_btn.configure(state="normal")
+                    left = drivers_shown()
+                    if val:
+                        vstat_var.set(" ".join(val))
+                    elif left:
+                        vstat_var.set("Still missing: %s." % ", ".join(d["name"] for d in left))
+                    else:
+                        vstat_var.set("Drivers installed. If an installer asked to restart Windows, do that first.")
+                        if config.get("virtual_pad"):
+                            vpad_start()
+                    core.note("driver install: %s" % (val or "ok"))
+        except queue.Empty:
+            pass
+        root.after(300, install_tick)
+
+    root.after(300, install_tick)
+    missing_now = drivers_shown()
+    if missing_now:
+        vstat_var.set("Needs %s (free drivers by Nefarius): click Install Drivers." %
+                      " and ".join(d["name"] for d in missing_now))
 
     def vpad_start():
         exe = os.path.abspath(sys.executable)
+        if drivers_shown():
+            vstat_var.set("Needs %s first: click Install Drivers." % " and ".join(d["name"] for d in cf_drivers.missing()))
+            return
         problem = cf_hide.setup(exe)
         if problem:
-            vstat_var.set(problem + " Get it from " + cf_hide.DOWNLOAD)
+            vstat_var.set(problem)
             return
         # (the real pads are listed BEFORE the virtual one exists: it must never end up hidden too)
         paths = cf_hide.pick(cf_hide.gaming())

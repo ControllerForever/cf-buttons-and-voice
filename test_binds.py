@@ -1,4 +1,5 @@
 """3.11: back buttons with tap / long / double press, chords and toggle (cf_binds)."""
+import sys
 import unittest
 
 import cf_binds
@@ -198,6 +199,104 @@ class Settings312(unittest.TestCase):
         self.assertEqual(len(c["chords"]), 1)
         self.assertEqual((c["long_ms"], c["double_ms"]), (500, 250))
         self.assertEqual((c["gyro_mode"], c["gyro_speed"], c["close_to_tray"], c["gyro_wow_only"]), ("rt", 12, True, True))
+
+
+class Mirror311(unittest.TestCase):
+    def test_values(self):
+        import cf_mirror
+        self.assertEqual((cf_mirror.stick(1), cf_mirror.stick(-1), cf_mirror.stick(0)), (32767, -32768, 0))
+        self.assertEqual((cf_mirror.trigger(-1), cf_mirror.trigger(1)), (0, 255))
+
+    def test_report_copy_and_acts(self):
+        import cf_mirror
+        st = cf_mirror.State()
+        st.buttons.add("a")
+        st.axes.update({"leftx": 1.0, "lefty": 1.0, "righttrigger": 1.0})
+        st.hat = 1
+        bits, lt, rt, lx, ly, rx, ry = st.report()
+        self.assertEqual(bits, 0x1000 | 0x0001)
+        self.assertEqual((lt, rt, lx, ly), (0, 255, 32767, -32768))  # (SDL down = Xbox -y)
+        st.forced["L4"] = cf_mirror.ACT_PARTS["rtrb"]
+        bits, lt, rt, *_ = st.report()
+        self.assertTrue(bits & 0x0200)  # RB
+        self.assertEqual(rt, 255)
+        st.forced["R4"] = cf_mirror.ACT_PARTS["ltlb"]
+        bits, lt, *_ = st.report()
+        self.assertTrue(bits & 0x0100 and lt == 255)
+        st.forced.clear()
+        st.axes["righttrigger"] = -1
+        self.assertEqual(st.report()[2], 0)
+
+    def test_hide_pick(self):
+        import cf_hide
+        g = [{"devices": [{"deviceInstancePath": "HID\\A", "present": True, "gamingDevice": True},
+                          {"deviceInstancePath": "HID\\B", "present": False, "gamingDevice": True},
+                          {"deviceInstancePath": "HID\\C", "present": True, "gamingDevice": False}]}]
+        self.assertEqual(cf_hide.pick(g), ["HID\\A"])
+
+    def test_acts_saved(self):
+        import json, os, tempfile
+        import cf_backbuttons_core as core
+        p = os.path.join(tempfile.mkdtemp(), "c.json")
+        json.dump({"buttons": [{"guid": "g", "button": 1, "key": "F13", "name": "L4", "acts": "rtrb"},
+                               {"guid": "g", "button": 2, "key": "F14", "name": "R4", "acts": "bogus"}],
+                   "virtual_pad": True}, open(p, "w"))
+        c = core.load_config(p)
+        self.assertEqual(c["buttons"][0].get("acts"), "rtrb")
+        self.assertNotIn("acts", c["buttons"][1])
+        self.assertTrue(c["virtual_pad"])
+
+    def test_key_back_button_saved(self):
+        """(owner: iCUE sends the Scuf paddle as a key) a key back button keeps its Acts as, no key of its own."""
+        import json, os, tempfile
+        import cf_backbuttons_core as core
+        p = os.path.join(tempfile.mkdtemp(), "c.json")
+        json.dump({"buttons": [{"guid": "keyboard", "button": 0x78, "key": None, "name": "L4", "acts": "rtrb"},
+                               {"guid": "keyboard", "button": 0x79, "key": None, "name": "R4", "acts": ""},
+                               {"guid": "keyboard", "button": 0x7A, "key": None, "name": "L5", "acts": "nope"}]}, open(p, "w"))
+        c = core.load_config(p)
+        self.assertEqual([(b["button"], b["acts"]) for b in c["buttons"]], [(0x78, "rtrb"), (0x79, "")])
+
+
+class PaddleKeys311(unittest.TestCase):
+    def test_only_paddle_keys(self):
+        import cf_backbuttons_core as core
+        self.assertTrue(core.key_is_paddle_key(0x78))  # F9
+        self.assertTrue(core.key_is_paddle_key(0x7C))  # F13
+        self.assertTrue(core.key_is_paddle_key(0x65))  # Numpad 5
+        self.assertTrue(core.key_is_paddle_key(0x05))  # mouse side button
+        self.assertFalse(core.key_is_paddle_key(ord("S")))
+        self.assertFalse(core.key_is_paddle_key(ord("1")))
+
+    def test_our_keys_tagged(self):
+        """The app's own key presses carry its mark, so its hook never swallows them."""
+        import cf_backbuttons_core as core, cf_keyhook
+        self.assertEqual(core.OUR_KEYS, cf_keyhook.OUR_KEYS)
+        src = open(core.__file__, encoding="utf-8").read()
+        self.assertNotIn("dwExtraInfo=0)", src)
+
+
+class Drivers311(unittest.TestCase):
+    def test_pick_asset(self):
+        import cf_drivers
+        rel = {"assets": [{"name": "notes.txt", "browser_download_url": "u0"},
+                          {"name": "ViGEmBus_1.22.0_x64_x86_arm64.exe", "browser_download_url": "u1"}]}
+        self.assertEqual(cf_drivers.pick_asset(rel), "u1")
+        self.assertIsNone(cf_drivers.pick_asset({"assets": [{"name": "x86.exe", "browser_download_url": "u"}]}))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_installed_here(self):
+        import cf_drivers
+        self.assertFalse(cf_drivers.installed("NoSuchDriverCF"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_signature_check(self):
+        """A real Nefarius file passes, a file signed by someone else doesn't."""
+        import cf_drivers, os
+        nef = r"C:\Program Files\Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe"
+        if os.path.exists(nef):
+            self.assertTrue(cf_drivers.signed_by_nefarius(nef))
+        self.assertFalse(cf_drivers.signed_by_nefarius(os.path.join(os.environ["SystemRoot"], "System32", "notepad.exe")))
 
 
 class Tray312(unittest.TestCase):
