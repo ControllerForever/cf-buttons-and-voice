@@ -1012,8 +1012,8 @@ def main_window():
     gbtn_var = tk.StringVar(value=(config.get("gyro_button") or {}).get("label", "None"))
     ttk.Button(right, style="Ghost.TButton", textvariable=gbtn_var, command=lambda: learn_gyro()).pack(side="right")
     _, right = cf_ui.row(gb, C, "Speed", "Mouse pixels for each degree you turn")
-    speed_box = ttk.Combobox(right, values=["2", "4", "6", "8", "10", "14", "18", "24", "32"], state="readonly", width=6)
-    speed_box.set("%g" % config.get("gyro_speed", 8))
+    speed_box = ttk.Combobox(right, values=["4", "8", "12", "16", "20", "24", "32", "40", "48", "64"], state="readonly", width=6)
+    speed_box.set("%g" % config.get("gyro_speed", 16))
     speed_box.pack(side="right")
     _, right = cf_ui.row(gb, C, "Left / right with")
     axis_box = ttk.Combobox(right, values=["Turn (yaw)", "Lean (roll)"], state="readonly", width=12)
@@ -1022,6 +1022,8 @@ def main_window():
     gx_var = tk.BooleanVar(value=config.get("gyro_invert_x", False))
     gyy_var = tk.BooleanVar(value=config.get("gyro_invert_y", False))
     gwow_var = tk.BooleanVar(value=config.get("gyro_wow_only", True))
+    gcenter_var = tk.BooleanVar(value=config.get("gyro_center", True))
+    gclamp_var = tk.BooleanVar(value=config.get("gyro_clamp", True))
 
     def gyro_changed(*_):
         config["gyro_mode"] = {t: k for k, t in cf_gyro.MODES}.get(mode_box.get(), "off")
@@ -1029,6 +1031,7 @@ def main_window():
         config["gyro_axis"] = "roll" if axis_box.get().startswith("Lean") else "yaw"
         config["gyro_invert_x"], config["gyro_invert_y"] = bool(gx_var.get()), bool(gyy_var.get())
         config["gyro_wow_only"] = bool(gwow_var.get())
+        config["gyro_center"], config["gyro_clamp"] = bool(gcenter_var.get()), bool(gclamp_var.get())
         save()
 
     for box in (mode_box, speed_box, axis_box):
@@ -1036,6 +1039,9 @@ def main_window():
     cf_ui.toggle_row(gb, C, art, "Invert left / right", gx_var, gyro_changed)
     cf_ui.toggle_row(gb, C, art, "Invert up / down", gyy_var, gyro_changed)
     cf_ui.toggle_row(gb, C, art, "Only in WoW", gwow_var, gyro_changed, "Your desktop mouse stays still")
+    cf_ui.toggle_row(gb, C, art, "Start in the middle", gcenter_var, gyro_changed,
+                     "When gyro comes on, the pointer starts in the middle of WoW")
+    cf_ui.toggle_row(gb, C, art, "Stay inside WoW", gclamp_var, gyro_changed, "The pointer can't slide out onto other screens")
     crow = tk.Frame(gy, bg=C["bg"])
     crow.pack(fill="x", padx=18, pady=(4, 0))
     ttk.Button(crow, style="Ghost.TButton", text="Calibrate", command=lambda: (gyro.calibrate(), status_var.set(
@@ -1093,7 +1099,13 @@ def main_window():
             on = wow_cache["v"]
         return on
 
-    gyro = cf_gyro.Gyro(config, gyro_on)
+    def gyro_in_wow():
+        now = time.time()
+        if now - wow_cache["t"] > 0.5:
+            wow_cache["t"], wow_cache["v"] = now, wow_in_front()
+        return wow_cache["v"]
+
+    gyro = cf_gyro.Gyro(config, gyro_on, gyro_in_wow)
     if sys.platform == "win32":
         gyro.start()
     globals_box["gyro"] = gyro

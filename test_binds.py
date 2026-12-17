@@ -145,6 +145,14 @@ class Gyro312(unittest.TestCase):
         self.assertEqual(cf_gyro.mouse_move(1, 0), 1)
         self.assertEqual(cf_gyro.mouse_move(-1, 0), 1)
 
+    def test_clamp_and_middle(self):
+        import cf_gyro
+        rect = (100, 50, 1100, 650)
+        self.assertEqual(cf_gyro.middle(rect), (600, 350))
+        self.assertEqual(cf_gyro.clamp_into(5000, -20, rect), (1097, 52))
+        self.assertEqual(cf_gyro.clamp_into(400, 300, rect), (400, 300))
+        self.assertEqual(cf_gyro.clamp_into(7, 8, None), (7, 8))
+
     def test_bias(self):
         import cf_gyro
         b = cf_gyro.Bias()

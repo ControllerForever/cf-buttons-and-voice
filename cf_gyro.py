@@ -76,7 +76,7 @@ def to_mouse(rate, dt, cfg, rest=(0.0, 0.0)):
     pitch, yaw, roll = rate
     turn = yaw if cfg.get("gyro_axis", "yaw") == "yaw" else roll
     still = cfg.get("gyro_still", 0.6)
-    speed = cfg.get("gyro_speed", 8.0)
+    speed = cfg.get("gyro_speed", 16.0)
     fx = 0.0 if abs(turn) < still else -turn * dt * speed
     fy = 0.0 if abs(pitch) < still else -pitch * dt * speed
     if cfg.get("gyro_invert_x"):
@@ -194,14 +194,68 @@ def mouse_move(dx, dy):
     return ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
+def clamp_into(x, y, rect, edge=2):
+    """(pure) A point kept inside rect (left, top, right, bottom), `edge` px in from its sides."""
+    if not rect:
+        return x, y
+    l, t, r, b = rect
+    return min(max(x, l + edge), r - 1 - edge), min(max(y, t + edge), b - 1 - edge)
+
+
+def middle(rect):
+    """(pure) The middle of rect."""
+    l, t, r, b = rect
+    return (l + r) // 2, (t + b) // 2
+
+
+class Pointer:
+    """The mouse pointer in real screen pixels (3.11, owner: "Start in the middle", "Stay inside WoW").
+    Our thread is made scaling-aware, so screen scaling (125%...) doesn't skew speed or edges, and
+    the pointer is placed exactly - Windows' mouse acceleration doesn't slow small turns."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.c, self.w = ctypes, wintypes
+        self.u = ctypes.windll.user32
+        try:
+            self.u.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+            self.u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # per monitor v2, this thread only
+        except Exception:
+            pass
+        self.u.GetForegroundWindow.restype = ctypes.c_void_p
+
+    def get(self):
+        pt = self.w.POINT()
+        self.u.GetCursorPos(self.c.byref(pt))
+        return pt.x, pt.y
+
+    def put(self, x, y):
+        self.u.SetCursorPos(int(x), int(y))
+
+    def front_rect(self):
+        """The window in front's inside (no title bar / borders), in screen pixels."""
+        hwnd = self.u.GetForegroundWindow()
+        if not hwnd:
+            return None
+        rc = self.w.RECT()
+        if not self.u.GetClientRect(self.c.c_void_p(hwnd), self.c.byref(rc)):
+            return None
+        pt = self.w.POINT(0, 0)
+        self.u.ClientToScreen(self.c.c_void_p(hwnd), self.c.byref(pt))
+        if rc.right < 50 or rc.bottom < 50:
+            return None
+        return pt.x, pt.y, pt.x + rc.right, pt.y + rc.bottom
+
+
 class Gyro(threading.Thread):
     """Finds a motion pad, reads it, moves the mouse while gyro is on.
     is_on() says whether gyro should move now (mode, held button, WoW in front);
     battery / status are read by the window."""
 
-    def __init__(self, config, is_on, move=mouse_move):
+    def __init__(self, config, is_on, in_wow=lambda: False, move=None):
         super().__init__(daemon=True)
-        self.config, self.is_on, self.move = config, is_on, move
+        self.config, self.is_on, self.in_wow, self.move = config, is_on, in_wow, move
         self.stopping = False
         self.status = "No motion controller found (DualSense, DualShock 4 or Switch Pro)."
         self.battery = None   # (name, %, charging)
@@ -241,7 +295,9 @@ class Gyro(threading.Thread):
                 woken = True
             h.set_nonblocking(False)
             self.status = "%s found%s." % (NAMES[kind], " (Bluetooth)" if bluetooth else "")
-            last, rest, quiet = time.time(), (0.0, 0.0), 0
+            last_t, rest, quiet = time.time(), (0.0, 0.0), 0
+            ptr = Pointer() if self.move is None and sys.platform == "win32" else None
+            rect, rect_at, was_on, last = None, 0.0, False, None
             while not self.stopping:
                 if not woken and self.config.get("gyro_mode", "off") != "off":
                     wake(kind, h, bluetooth)
@@ -257,7 +313,7 @@ class Gyro(threading.Thread):
                 if not p:
                     continue
                 now = time.time()
-                dt, last = min(now - last, 0.05), now
+                dt, last_t = min(now - last_t, 0.05), now
                 if p.get("battery") is not None:
                     self.battery = (NAMES[kind], p["battery"], p.get("charging"))
                 calibrating = now < self.calibrate_until
@@ -265,11 +321,34 @@ class Gyro(threading.Thread):
                 rate = self.bias.apply(p["gyro"])
                 self.rate = rate
                 if calibrating or not self.is_on():
-                    rest = (0.0, 0.0)
+                    rest, was_on = (0.0, 0.0), False
                     continue
                 dx, dy, rest = to_mouse(rate, dt, self.config, rest)
-                if dx or dy:
-                    self.move(dx, dy)
+                if self.move is not None:  # (tests)
+                    if dx or dy:
+                        self.move(dx, dy)
+                    continue
+                if now - rect_at > 0.5:
+                    rect_at = now
+                    rect = ptr.front_rect() if self.in_wow() else None
+                if not was_on:
+                    was_on = True
+                    if rect and self.config.get("gyro_center", True):
+                        last = middle(rect)
+                        ptr.put(*last)
+                        continue
+                    last = None
+                if not (dx or dy):
+                    continue
+                cur = ptr.get()
+                # (the real mouse moved it meanwhile: carry on from there)
+                if last is None or abs(cur[0] - last[0]) > 3 or abs(cur[1] - last[1]) > 3:
+                    last = cur
+                x, y = last[0] + dx, last[1] + dy
+                if rect and self.config.get("gyro_clamp", True):
+                    x, y = clamp_into(x, y, rect)
+                last = (x, y)
+                ptr.put(x, y)
         finally:
             try:
                 h.close()
