@@ -84,15 +84,41 @@ On our WoW test set (281 spoken lines, six voices and accents): Fast WoW 7.7% wo
 
 **If it hears you but types nothing in WoW:** run the app the same way as WoW / Battle.net - both as administrator, or neither.
 
+## Gyro aim (optional, from 3.11)
+
+Turn the controller to move the mouse, like Steam Input's Gyro to Mouse, without Steam. For Controller Forever's **Healing Stick** (Moves With: Gyro). Works with a DualSense (and Edge), DualShock 4 and Switch Pro Controller, by USB or Bluetooth. New, not tried on every pad yet.
+
+- **Gyro on:** Off, Always, While RT / LT is held, While a button is held, or A button turns it on / off (**Gyro button**: a back button with no key on it is best).
+- **Speed** (mouse pixels per degree), **Left / right with** Turn (yaw) or Lean (roll), **Invert**.
+- **Only in WoW** (on): the mouse only moves while WoW is in front.
+- **Calibrate** if the mouse creeps by itself: lay the controller down for 2 seconds.
+- If Steam Input also has gyro on for that pad, turn one of them off.
+
+## App
+
+- **Start with Windows:** the app opens hidden in the tray (icons by the clock) when you sign in.
+- **Close to the tray:** the window's X hides it and the app keeps working; click the tray icon to show it, right-click > Quit to close it.
+- The **battery** of a DualSense / DualShock 4 (and wireless Xbox pads) shows at the top; the app tells you once when it's low.
+
 ## Back buttons (optional)
 
 Click **BACK BUTTONS** at the bottom of the window to open that part.
 
-1. **+ Add Back Button**, then press the back button.
-2. Pick its name (L4, R4...) and the key it sends (F13 to start). Save.
-3. In WoW: Controller Forever > Back Buttons > set up that back button and press it.
+1. **Set Up Paddles**: press your paddles in turn - they become L4, R4, L5, R5 (F13 - F16). Or **+ Add Back Button** for one at a time (also the Xbox button, E1 - E4, G1 - G5).
+2. In WoW: Controller Forever > Back Buttons > set them up and press each one.
+3. The chips under the controller list light up while you hold a back button - check them before you go into WoW.
 
-It only presses the key you picked, for as long as you hold the button. No macros, no repeats.
+**Steam Input style extras (from 3.11).** Double-click a back button (or **Edit**) to give it more:
+- **Long press:** holding it past the **Long press after** time sends another key (its own back button slot in WoW, E1 for example).
+- **Double press:** a quick second press sends another key (held while you hold that second press).
+- **Toggle:** press once and its key stays held; press again to let go.
+- **+ Two Together:** two back buttons pressed at the same time send a key of their own (a G1 for example).
+
+With a long or double press set, a tap is sent when you let go (the app has to wait to see which it was). Every key the app sends is ONE key for ONE press: no turbo, no repeats, no strings of keys (Blizzard's rules). 12 keys in all (F13 - F24). Each extra key is set up in WoW like any back button: Controller Forever > Back Buttons, pick the slot shown (E1, G1...), and press it the same way (hold it for a long press, two quick presses for a double).
+
+Back buttons follow your controller when it comes back over Bluetooth instead of USB (or the other way round).
+
+**Want a back button as LT or RT?** That's in the addon: Controller Forever > Buttons > Modifiers. It needs the paddle to reach WoW as a controller button, not a key.
 
 - **The Xbox button:** add it like a back button and name it Xbox; in WoW: Controller Forever > Buttons > Xbox Button. If the Xbox Game Bar opens too: Windows Settings > Gaming > Xbox Game Bar, turn off opening it with the controller button.
 - **"That came in as A"** (or another button): your controller copies that button on the back button inside the controller itself (many GameSir and 8BitDo pads do). Try the controller's other modes (XInput / DInput / Switch) or its own app.

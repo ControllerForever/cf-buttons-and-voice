@@ -1,0 +1,177 @@
+"""3.11: back buttons with tap / long / double press, chords and toggle (cf_binds)."""
+import unittest
+
+import cf_binds
+
+G = "pad1"
+
+
+def make(buttons, chords=None, **times):
+    sent = []
+    cfg = dict({"buttons": buttons, "chords": chords or [], "enabled": True}, **times)
+    return cf_binds.Binds(cfg, lambda k, d: sent.append((k, d))), sent
+
+
+def run(b, events):
+    """events: (t, 'd'|'u'|'t', button)"""
+    for t, what, btn in events:
+        if what == "t":
+            b.tick(t)
+        else:
+            b.button(G, btn, what == "d", t, "Pad")
+            b.tick(t)
+
+
+class Binds312(unittest.TestCase):
+    def test_plain_is_instant(self):
+        b, s = make([{"guid": G, "button": 1, "key": "F13", "name": "L4"}])
+        run(b, [(0, "d", 1), (0.5, "u", 1)])
+        self.assertEqual(s, [("F13", True), ("F13", False)])
+
+    def test_tap_and_long(self):
+        b, s = make([{"guid": G, "button": 1, "key": "F13", "long_key": "F17", "name": "L4"}])
+        run(b, [(0, "d", 1), (0.1, "u", 1), (0.2, "t", 0)])
+        self.assertEqual(s, [("F13", True), ("F13", False)])
+        s.clear()
+        run(b, [(1, "d", 1), (1.3, "t", 0), (1.41, "t", 0), (2, "u", 1), (2.1, "t", 0)])
+        self.assertEqual(s, [("F17", True), ("F17", False)])
+
+    def test_double(self):
+        e = {"guid": G, "button": 1, "key": "F13", "double_key": "F18", "name": "L4"}
+        b, s = make([e])
+        run(b, [(0, "d", 1), (0.05, "u", 1), (0.15, "d", 1), (0.6, "u", 1), (1, "t", 0)])
+        self.assertEqual(s, [("F18", True), ("F18", False)])
+        s.clear()
+        run(b, [(2, "d", 1), (2.05, "u", 1), (2.2, "t", 0), (2.31, "t", 0), (2.4, "t", 0)])
+        self.assertEqual(s, [("F13", True), ("F13", False)])
+
+    def test_toggle(self):
+        b, s = make([{"guid": G, "button": 1, "key": "F13", "toggle": True, "name": "L4"}])
+        run(b, [(0, "d", 1), (0.1, "u", 1)])
+        self.assertEqual(s, [("F13", True)])
+        run(b, [(1, "d", 1), (1.1, "u", 1)])
+        self.assertEqual(s, [("F13", True), ("F13", False)])
+
+    def test_chord_and_alone(self):
+        bt = [{"guid": G, "button": 1, "key": "F13", "name": "L4"}, {"guid": G, "button": 2, "key": "F14", "name": "R4"}]
+        ch = [{"guid": G, "buttons": [1, 2], "key": "F20", "name": "E1", "labels": ["L4", "R4"]}]
+        b, s = make(bt, ch)
+        run(b, [(0, "d", 1), (0.02, "d", 2), (0.5, "u", 1), (0.6, "u", 2)])
+        self.assertEqual(s, [("F20", True), ("F20", False)])
+        s.clear()
+        run(b, [(1, "d", 1), (1.03, "t", 0), (1.1, "t", 0), (1.5, "u", 1)])
+        self.assertEqual(s, [("F13", True), ("F13", False)])
+        s.clear()
+        run(b, [(2, "d", 2), (2.03, "u", 2), (2.2, "t", 0)])
+        self.assertEqual(s, [("F14", True), ("F14", False)])
+
+    def test_reconnect_same_model(self):
+        b, s = make([{"guid": "usb-id", "device": "Pad", "button": 1, "key": "F13", "name": "L4"}])
+        run(b, [(0, "d", 1), (0.5, "u", 1)])
+        self.assertEqual(s, [("F13", True), ("F13", False)])
+
+    def test_off_and_release_all(self):
+        b, s = make([{"guid": G, "button": 1, "key": "F13", "name": "L4"}])
+        run(b, [(0, "d", 1)])
+        b.release_all()
+        self.assertEqual(s, [("F13", True), ("F13", False)])
+        b.config["enabled"] = False
+        s.clear()
+        run(b, [(1, "d", 1), (1.1, "u", 1)])
+        self.assertEqual(s, [])
+
+    def test_outputs(self):
+        cfg = {"buttons": [{"key": "F13", "name": "L4", "long_key": "F17", "long_name": "E1"}],
+               "chords": [{"key": "F20", "name": "G1", "labels": ["L4", "R4"]}]}
+        self.assertEqual(cf_binds.used_keys(cfg), {"F13", "F17", "F20"})
+        self.assertEqual(cf_binds.used_slots(cfg), {"L4", "E1", "G1"})
+
+
+class Gyro312(unittest.TestCase):
+    def report(self, size, rid, at, vals, extra=()):
+        import struct
+        r = bytearray(size)
+        r[0] = rid
+        for i, v in enumerate(vals):
+            struct.pack_into("<h", r, at + 2 * i, v)
+        for i, v in extra:
+            r[i] = v
+        return bytes(r)
+
+    def test_dualsense_usb_and_bt(self):
+        import cf_gyro
+        r = self.report(64, 0x01, 16, [1638, -3277, 0], [(53, 0x07)])
+        p = cf_gyro.parse("ds5", r)
+        self.assertAlmostEqual(p["gyro"][0], 100, delta=0.1)
+        self.assertAlmostEqual(p["gyro"][1], -200, delta=0.1)
+        self.assertEqual((p["battery"], p["charging"]), (75, False))
+        bt = self.report(78, 0x31, 17, [1638, 0, 0], [(54, 0x23)])
+        p = cf_gyro.parse("ds5", bt)
+        self.assertAlmostEqual(p["gyro"][0], 100, delta=0.1)
+        self.assertEqual(p["battery"], 100)
+        self.assertIsNone(cf_gyro.parse("ds5", self.report(10, 0x01, 1, [])))
+
+    def test_ds4_and_switch(self):
+        import cf_gyro
+        p = cf_gyro.parse("ds4", self.report(64, 0x01, 13, [0, 1638, 0], [(30, 0x15)]))
+        self.assertAlmostEqual(p["gyro"][1], 100, delta=0.1)
+        self.assertTrue(p["charging"])
+        p = cf_gyro.parse("switch", self.report(49, 0x30, 19, [0, 0, 1425], [(2, 0x80)]))
+        self.assertAlmostEqual(p["gyro"][1], 100, delta=0.1)  # (z = yaw)
+        self.assertEqual(p["battery"], 100)
+
+    def test_to_mouse(self):
+        import cf_gyro
+        cfg = {"gyro_speed": 10}
+        dx, dy, rest = cf_gyro.to_mouse((0, 100, 0), 0.01, cfg)  # turn 1 degree left
+        self.assertEqual((dx, dy), (-10, 0))
+        dx, dy, rest = cf_gyro.to_mouse((0, 0.3, 0), 0.01, cfg)  # under the still line
+        self.assertEqual((dx, dy), (0, 0))
+        dx, dy, rest = cf_gyro.to_mouse((0, 100, 0), 0.01, dict(cfg, gyro_invert_x=True))
+        self.assertEqual(dx, 10)
+        # (sub-pixel turns add up)
+        rest, total = (0.0, 0.0), 0
+        for _ in range(10):
+            dx, dy, rest = cf_gyro.to_mouse((0, 5, 0), 0.01, cfg, rest)
+            total += dx
+        self.assertEqual(total, -5)
+
+    def test_bias(self):
+        import cf_gyro
+        b = cf_gyro.Bias()
+        for i in range(300):
+            b.feed((0.8, -0.4, 0.1), i * 0.005)
+        self.assertAlmostEqual(b.value[0], 0.8, delta=0.01)
+        self.assertAlmostEqual(b.apply((0.8, -0.4, 0.1))[1], 0, delta=0.01)
+
+
+class Settings312(unittest.TestCase):
+    def test_round_trip(self):
+        import json, os, tempfile
+        import cf_backbuttons_core as core
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "config.json")
+        raw = {"buttons": [{"guid": "g", "device": "Pad", "button": 3, "key": "F13", "name": "L4",
+                            "long_key": "F17", "long_name": "E1", "double_key": "BAD", "double_name": "E2"},
+                           {"guid": "g", "device": "Pad", "button": 4, "key": "F14", "name": "R4", "toggle": True}],
+               "chords": [{"guid": "g", "device": "Pad", "buttons": [3, 4], "labels": ["L4", "R4"], "key": "F19", "name": "G1"},
+                          {"guid": "g", "buttons": [3], "key": "F20"}],
+               "long_ms": 500, "double_ms": 5000, "gyro_mode": "rt", "gyro_speed": 12, "close_to_tray": True}
+        json.dump(raw, open(p, "w"))
+        c = core.load_config(p)
+        self.assertEqual(c["buttons"][0].get("long_key"), "F17")
+        self.assertNotIn("double_key", c["buttons"][0])
+        self.assertTrue(c["buttons"][1].get("toggle"))
+        self.assertEqual(len(c["chords"]), 1)
+        self.assertEqual((c["long_ms"], c["double_ms"]), (500, 250))
+        self.assertEqual((c["gyro_mode"], c["gyro_speed"], c["close_to_tray"], c["gyro_wow_only"]), ("rt", 12, True, True))
+
+
+class Tray312(unittest.TestCase):
+    def test_run_line(self):
+        import cf_tray
+        self.assertEqual(cf_tray.run_line(r"C:\a b\CF.exe"), '"C:\\a b\\CF.exe" --tray')
+
+
+if __name__ == "__main__":
+    unittest.main()

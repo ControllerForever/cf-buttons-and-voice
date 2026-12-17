@@ -20,7 +20,7 @@ KEYS = {
 KEY_ORDER = ["F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24"]
 
 # CF's back button names, in the order they're offered
-BUTTON_NAMES = ["L4", "R4", "L5", "R5", "Xbox", "E1", "E2", "E3", "E4"]
+BUTTON_NAMES = ["L4", "R4", "L5", "R5", "Xbox", "E1", "E2", "E3", "E4", "G1", "G2", "G3", "G4", "G5"]
 
 # SDL's names for a controller's regular buttons: a back button that comes
 # in as one of these is a copy made inside the controller.
@@ -551,8 +551,15 @@ def load_config(path=None):
     for b in data.get("buttons", []) if isinstance(data, dict) else []:
         if (isinstance(b, dict) and isinstance(b.get("guid"), str) and isinstance(b.get("button"), int)
                 and b.get("key") in KEYS):
-            buttons.append({"guid": b["guid"], "device": str(b.get("device", "")), "button": b["button"],
-                            "key": b["key"], "name": str(b.get("name", ""))})
+            e = {"guid": b["guid"], "device": str(b.get("device", "")), "button": b["button"],
+                 "key": b["key"], "name": str(b.get("name", ""))}
+            # (3.11) long / double press (each its own key and CF slot), toggle
+            for what in ("long", "double"):
+                if b.get(what + "_key") in KEYS and isinstance(b.get(what + "_name"), str):
+                    e[what + "_key"], e[what + "_name"] = b[what + "_key"], b[what + "_name"]
+            if b.get("toggle") is True and "long_key" not in e and "double_key" not in e:
+                e["toggle"] = True
+            buttons.append(e)
     data = data if isinstance(data, dict) else {}
     talks = []
     raw_talks = data.get("talks") if isinstance(data.get("talks"), list) else []
@@ -588,7 +595,42 @@ def load_config(path=None):
             "talk_translate": data.get("talk_translate") if data.get("talk_translate") in LANGUAGE_NAME else None,
             "talk_wow_only": data.get("talk_wow_only") is True,
             # (12-15: the Back Buttons part is folded away unless shown, or back buttons are set up)
-            "show_back_buttons": data["show_back_buttons"] if isinstance(data.get("show_back_buttons"), bool) else bool(buttons)}
+            "show_back_buttons": data["show_back_buttons"] if isinstance(data.get("show_back_buttons"), bool) else bool(buttons),
+            # (3.11) two back buttons together, press timing, tray, gyro
+            "chords": _clean_chords(data.get("chords")),
+            "long_ms": _num(data.get("long_ms"), 150, 2000, 400),
+            "double_ms": _num(data.get("double_ms"), 100, 1000, 250),
+            "close_to_tray": data.get("close_to_tray") is True,
+            "show_gyro": data.get("show_gyro") is True,
+            "gyro_mode": data.get("gyro_mode") if data.get("gyro_mode") in ("off", "always", "rt", "lt", "button", "toggle") else "off",
+            "gyro_button": _clean_gyro_button(data.get("gyro_button")),
+            "gyro_speed": _num(data.get("gyro_speed"), 0.5, 100, 8),
+            "gyro_axis": "roll" if data.get("gyro_axis") == "roll" else "yaw",
+            "gyro_invert_x": data.get("gyro_invert_x") is True,
+            "gyro_invert_y": data.get("gyro_invert_y") is True,
+            "gyro_wow_only": data.get("gyro_wow_only") is not False}
+
+
+def _num(v, lo, hi, default):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else default
+
+
+def _clean_chords(chords):
+    out = []
+    for c in chords if isinstance(chords, list) else []:
+        if (isinstance(c, dict) and isinstance(c.get("guid"), str) and c.get("key") in KEYS
+                and isinstance(c.get("buttons"), list) and len(c["buttons"]) == 2
+                and all(isinstance(x, int) for x in c["buttons"])):
+            out.append({"guid": c["guid"], "device": str(c.get("device", "")), "buttons": list(c["buttons"]),
+                        "labels": [str(x) for x in (c.get("labels") or [])][:2], "key": c["key"],
+                        "name": str(c.get("name", ""))})
+    return out
+
+
+def _clean_gyro_button(b):
+    if isinstance(b, dict) and isinstance(b.get("guid"), str) and isinstance(b.get("button"), int):
+        return {"guid": b["guid"], "device": str(b.get("device", "")), "button": b["button"], "label": str(b.get("label", ""))}
+    return None
 
 
 def _clean_swaps(swaps):

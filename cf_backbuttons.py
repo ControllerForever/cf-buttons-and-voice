@@ -32,7 +32,8 @@ class Pads(threading.Thread):
 
     def __init__(self, config, send):
         super().__init__(daemon=True)
-        self.mapper = core.Mapper(config, send)
+        import cf_binds
+        self.mapper = cf_binds.Binds(config, send)  # (3.11: tap / long / double / chords / toggle)
         self.send = send
         self.voice = None  # set by the window (cf_voice.Voice)
         self.pending_send = None  # a line waiting its grace period before Enter
@@ -46,6 +47,8 @@ class Pads(threading.Thread):
         self.learning = False
         self.stopping = False
         self.lock = threading.Lock()
+        self.gyro_held = False     # (3.11: the gyro button held / toggled on)
+        self.gyro_toggled = False
 
     def run(self):
         import pygame
@@ -61,7 +64,12 @@ class Pads(threading.Thread):
             self.out.put(("error", "Couldn't read controllers: %s" % err))
             return
         while not self.stopping:
-            event = pygame.event.wait(50)
+            with self.lock:
+                busy = self.mapper.busy()
+            event = pygame.event.wait(8 if busy else 50)
+            with self.lock:
+                for key in self.mapper.tick(time.monotonic()):
+                    self.out.put(("press", "", "", key))
             # (10-20: F keys - a paddle iCUE sends as a key - as talk buttons,
             # read at most 20 times a second)
             try:
@@ -190,6 +198,11 @@ class Pads(threading.Thread):
                 self.out.put(("learned", dev["guid"], dev["name"], button, kind, label, target, mods))
                 return
             config = self.mapper.config
+            gb = config.get("gyro_button")
+            if gb and gb.get("button") == button and (gb.get("guid") == dev["guid"] or gb.get("device") == dev["name"]):
+                self.gyro_held = down
+                if down:
+                    self.gyro_toggled = not self.gyro_toggled
             # (a talk button held: its release ends the talk whatever the triggers do meanwhile)
             talk = None
             if self.voice is not None:
@@ -204,7 +217,8 @@ class Pads(threading.Thread):
                 self.talk(config, down, talk.get("channel", "default"))
                 return
             with self.lock:
-                key = self.mapper.button(dev["guid"], button, down)
+                key = self.mapper.button(dev["guid"], button, down, time.monotonic(), dev["name"])
+            self.out.put(("held", dev["guid"], dev["name"], button, down))
             if down:
                 kind, label = core.classify(button, dev["by_index"])
                 self.out.put(("press", dev["name"], label, key))
@@ -626,6 +640,8 @@ def main_window():
     dot = tk.Label(strip, text="\u25cf", fg=C["mut"], bg=C["pan"], font=("Segoe UI", 10))
     dot.pack(side="left", padx=(10, 4), pady=6)
     label(strip, var=engine_var, fg=C["mut"]).pack(side="left", pady=6)
+    battery_var = tk.StringVar(value="")  # (3.11: controller battery)
+    label(strip, var=battery_var, fg=C["mut"]).pack(side="right", padx=10, pady=6)
     heard_row = tk.Frame(page, bg=C["bg"])
     heard_row.pack(fill="x", padx=18)
     label(heard_row, var=heard_var, fg=C["blue"], font=("Segoe UI Semibold", 10), wraplength=520).pack(anchor="w", pady=(4, 0))
@@ -952,6 +968,136 @@ def main_window():
     ttk.Button(mic_right, style="Ghost.TButton", text="Test", command=test_mic).pack(side="right")
     mic_box.pack(side="right", padx=(0, 8))
 
+    # ---- app (3.11): start with Windows, close to the tray
+    import cf_tray
+    section(page, "App")
+    b = body(page)
+    frozen = bool(cf_tray.own_exe())
+    autostart_var = tk.BooleanVar(value=cf_tray.starts_with_windows())
+    traymode_var = tk.BooleanVar(value=config.get("close_to_tray", False))
+
+    def app_changed():
+        config["close_to_tray"] = bool(traymode_var.get())
+        if frozen:
+            try:
+                cf_tray.start_with_windows(bool(autostart_var.get()))
+            except Exception as err:
+                status_var.set("Couldn't change Start with Windows: %s" % err)
+        elif autostart_var.get():
+            autostart_var.set(False)
+            status_var.set("Start with Windows works in the downloaded app (CFButtonsAndVoice.exe).")
+        save()
+
+    cf_ui.toggle_row(b, C, art, "Start with Windows", autostart_var, app_changed, "Opens hidden in the tray when you sign in")
+    cf_ui.toggle_row(b, C, art, "Close to the tray", traymode_var, app_changed,
+                     "The X hides the window; it keeps working. Quit from the tray icon")
+
+    # ---- gyro aim (3.11, owner 12-17): folded like the back buttons
+    import cf_gyro
+    gy_head = tk.Frame(page, bg=C["bg"])
+    gy_head.pack(fill="x", padx=18, pady=(16, 2))
+    tk.Frame(gy_head, bg=C["line"], height=1).pack(fill="x", pady=(0, 8))
+    gy_fold = tk.Label(gy_head, text="", fg=C["gold"], bg=C["bg"], font=("Segoe UI Semibold", 9), cursor="hand2")
+    gy_fold.pack(side="left")
+    label(gy_head, "  turn the controller to move the mouse", fg=C["dim"]).pack(side="left")
+    gy = tk.Frame(page, bg=C["bg"])
+    gyro_status = tk.StringVar(value="Looking for a motion controller...")
+    label(gy, var=gyro_status, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 2))
+    gb = body(gy)
+    _, right = cf_ui.row(gb, C, "Gyro on", "Steam Input's Gyro to Mouse, without Steam")
+    mode_box = ttk.Combobox(right, values=[t for _, t in cf_gyro.MODES], state="readonly", width=22)
+    mode_box.set(dict(cf_gyro.MODES).get(config.get("gyro_mode", "off"), "Off"))
+    mode_box.pack(side="right")
+    _, right = cf_ui.row(gb, C, "Gyro button", "For \"while held\" / \"turns it on / off\": a back button with no key is best")
+    gbtn_var = tk.StringVar(value=(config.get("gyro_button") or {}).get("label", "None"))
+    ttk.Button(right, style="Ghost.TButton", textvariable=gbtn_var, command=lambda: learn_gyro()).pack(side="right")
+    _, right = cf_ui.row(gb, C, "Speed", "Mouse pixels for each degree you turn")
+    speed_box = ttk.Combobox(right, values=["2", "4", "6", "8", "10", "14", "18", "24", "32"], state="readonly", width=6)
+    speed_box.set("%g" % config.get("gyro_speed", 8))
+    speed_box.pack(side="right")
+    _, right = cf_ui.row(gb, C, "Left / right with")
+    axis_box = ttk.Combobox(right, values=["Turn (yaw)", "Lean (roll)"], state="readonly", width=12)
+    axis_box.set("Lean (roll)" if config.get("gyro_axis") == "roll" else "Turn (yaw)")
+    axis_box.pack(side="right")
+    gx_var = tk.BooleanVar(value=config.get("gyro_invert_x", False))
+    gyy_var = tk.BooleanVar(value=config.get("gyro_invert_y", False))
+    gwow_var = tk.BooleanVar(value=config.get("gyro_wow_only", True))
+
+    def gyro_changed(*_):
+        config["gyro_mode"] = {t: k for k, t in cf_gyro.MODES}.get(mode_box.get(), "off")
+        config["gyro_speed"] = float(speed_box.get())
+        config["gyro_axis"] = "roll" if axis_box.get().startswith("Lean") else "yaw"
+        config["gyro_invert_x"], config["gyro_invert_y"] = bool(gx_var.get()), bool(gyy_var.get())
+        config["gyro_wow_only"] = bool(gwow_var.get())
+        save()
+
+    for box in (mode_box, speed_box, axis_box):
+        box.bind("<<ComboboxSelected>>", gyro_changed)
+    cf_ui.toggle_row(gb, C, art, "Invert left / right", gx_var, gyro_changed)
+    cf_ui.toggle_row(gb, C, art, "Invert up / down", gyy_var, gyro_changed)
+    cf_ui.toggle_row(gb, C, art, "Only in WoW", gwow_var, gyro_changed, "Your desktop mouse stays still")
+    crow = tk.Frame(gy, bg=C["bg"])
+    crow.pack(fill="x", padx=18, pady=(4, 0))
+    ttk.Button(crow, style="Ghost.TButton", text="Calibrate", command=lambda: (gyro.calibrate(), status_var.set(
+        "Calibrating: leave the controller lying still for 2 seconds..."))).pack(side="left")
+    label(crow, "  if the mouse creeps by itself", fg=C["dim"]).pack(side="left")
+    label(gy, "In WoW: Controller Forever > Party > Healing Stick > Moves With: Gyro. New in 3.11 and not tried "
+              "on every pad yet - tell us how it feels. If Steam Input also has gyro on, turn one of them off.",
+          fg=C["dim"], wraplength=520).pack(anchor="w", padx=18, pady=(6, 8))
+
+    def show_gyro(show):
+        config["show_gyro"] = bool(show)
+        gy_fold.configure(text=("\u25be  GYRO AIM" if show else "\u25b8  GYRO AIM"))
+        if show:
+            gy.pack(fill="x", after=gy_head)
+        else:
+            gy.pack_forget()
+
+    gy_fold.bind("<Button-1>", lambda _=None: (show_gyro(not config.get("show_gyro")), core.save_config(config)))
+    show_gyro(config.get("show_gyro", False))
+
+    def learn_gyro():
+        pads.learning = "gyro"
+        learn_box["deadline"] = time.time() + 10
+        status_var.set("Press the button that turns gyro on (10 seconds)...")
+
+    def gyro_learned(guid, device, button, kind, label_):
+        config["gyro_button"] = {"guid": guid, "device": device, "button": button, "label": label_}
+        gbtn_var.set(label_)
+        if config.get("gyro_mode") not in ("button", "toggle"):
+            mode_box.set(dict(cf_gyro.MODES)["button"])
+        gyro_changed()
+        status_var.set("Gyro button: %s." % label_)
+
+    globals_box["gyro_learned"] = gyro_learned
+    wow_cache = {"t": 0, "v": False}
+
+    def gyro_on():
+        mode = config.get("gyro_mode", "off")
+        if mode == "off":
+            return False
+        if mode == "rt":
+            on = any(d.get("rt") for d in pads.devices.values())
+        elif mode == "lt":
+            on = any(d.get("lt") for d in pads.devices.values())
+        elif mode == "button":
+            on = pads.gyro_held
+        elif mode == "toggle":
+            on = pads.gyro_toggled
+        else:
+            on = True
+        if on and config.get("gyro_wow_only", True):
+            now = time.time()
+            if now - wow_cache["t"] > 0.5:
+                wow_cache["t"], wow_cache["v"] = now, wow_in_front()
+            on = wow_cache["v"]
+        return on
+
+    gyro = cf_gyro.Gyro(config, gyro_on)
+    if sys.platform == "win32":
+        gyro.start()
+    globals_box["gyro"] = gyro
+
     # ---- back buttons: folded away unless wanted (12-15: most players only use voice)
     back_head = tk.Frame(page, bg=C["bg"])
     back_head.pack(fill="x", padx=18, pady=(16, 2))
@@ -970,19 +1116,75 @@ def main_window():
     back = tk.Frame(page, bg=C["bg"])
 
     label(back, var=devices_var, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 2))
+    import cf_binds
+    # (3.11) live chips: each back button lights while it's held - see it work before WoW
+    chips = tk.Frame(back, bg=C["bg"])
+    chips.pack(fill="x", padx=18, pady=(2, 6))
+    chip_box = {"w": {}, "held": set()}
+
+    def build_chips():
+        for w in chips.winfo_children():
+            w.destroy()
+        chip_box["w"] = {}
+        names = [b_.get("name") for b_ in config["buttons"]]
+        if not names:
+            label(chips, "No back buttons yet.", fg=C["dim"]).pack(side="left")
+        for n in names:
+            w = tk.Label(chips, text=" %s " % n, fg=C["mut"], bg=C["pan"], font=("Segoe UI Semibold", 10),
+                         highlightthickness=1, highlightbackground=C["line"], padx=6, pady=2)
+            w.pack(side="left", padx=(0, 6))
+            chip_box["w"][n] = w
+        paint_chips()
+
+    def paint_chips():
+        for n, w in chip_box["w"].items():
+            on = n in chip_box["held"]
+            w.configure(fg=C["bg"] if on else C["mut"], bg=C["gold"] if on else C["pan"])
+
+    def chip_held(guid, model, button, down):
+        e = cf_binds.match_entry(config["buttons"], guid, model, button)
+        if e:
+            (chip_box["held"].add if down else chip_box["held"].discard)(e.get("name"))
+            paint_chips()
+
+    globals_box["chip_held"] = chip_held
     bb = tk.Frame(back, bg=C["bg"])
     bb.pack(fill="x", padx=18)
-    tree = ttk.Treeview(bb, columns=("name", "button", "key", "device"), show="headings", height=3)
-    for col, title, width in (("name", "Back button", 90), ("button", "Controller button", 120),
-                              ("key", "Sends key", 80), ("device", "Controller", 200)):
+    tree = ttk.Treeview(bb, columns=("name", "key", "long", "double", "button", "device"), show="headings", height=3)
+    for col, title, width in (("name", "Back button", 80), ("key", "Sends", 70), ("long", "Long press", 100),
+                              ("double", "Double press", 100), ("button", "Controller button", 110), ("device", "Controller", 150)):
         tree.heading(col, text=title)
         tree.column(col, width=width, anchor="w")
     tree.pack(fill="x")
     bar = tk.Frame(back, bg=C["bg"])
     bar.pack(fill="x", padx=18, pady=(6, 0))
+    bar2 = tk.Frame(back, bg=C["bg"])
+    bar2.pack(fill="x", padx=18, pady=(4, 0))
     label(back, var=press_var, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 0))
-    label(back, "Keep this app open while you play (minimised is fine). It only presses the key you picked, "
-                "while you hold the back button.", fg=C["dim"], wraplength=520).pack(anchor="w", padx=18, pady=(2, 8))
+
+    # timing (Steam Input's long press time / double press gap)
+    trow = tk.Frame(back, bg=C["bg"])
+    trow.pack(fill="x", padx=18, pady=(6, 0))
+    label(trow, "Long press after").pack(side="left")
+    long_box = ttk.Combobox(trow, values=["250 ms", "300 ms", "400 ms", "500 ms", "700 ms", "1000 ms"], width=8, state="readonly")
+    long_box.set("%d ms" % config.get("long_ms", cf_binds.LONG_MS))
+    long_box.pack(side="left", padx=(6, 18))
+    label(trow, "Double press within").pack(side="left")
+    dbl_box = ttk.Combobox(trow, values=["150 ms", "200 ms", "250 ms", "300 ms", "400 ms"], width=8, state="readonly")
+    dbl_box.set("%d ms" % config.get("double_ms", cf_binds.DOUBLE_MS))
+    dbl_box.pack(side="left", padx=6)
+
+    def times_changed(_=None):
+        config["long_ms"] = int(long_box.get().split()[0])
+        config["double_ms"] = int(dbl_box.get().split()[0])
+        save()
+
+    long_box.bind("<<ComboboxSelected>>", times_changed)
+    dbl_box.bind("<<ComboboxSelected>>", times_changed)
+    label(back, "Keep this app open while you play (minimised or in the tray is fine). Each press sends ONE key - "
+                "no repeats or strings of keys. Every key here (also a long / double press or two together) is a "
+                "back button slot in WoW: Controller Forever > Back Buttons, set up the slot shown and press it the "
+                "same way.", fg=C["dim"], wraplength=520).pack(anchor="w", padx=18, pady=(6, 8))
 
     def show_back(show):
         config["show_back_buttons"] = bool(show)
@@ -1000,10 +1202,21 @@ def main_window():
     show_back(config.get("show_back_buttons", bool(config.get("buttons"))))
     tk.Frame(page, bg=C["bg"], height=10).pack(fill="x", side="bottom")
 
+    def extra_text(b_, what):
+        k, n = b_.get(what + "_key"), b_.get(what + "_name")
+        return "%s (%s)" % (n, k) if k else "-"
+
     def refresh():
         tree.delete(*tree.get_children())
         for i, b_ in enumerate(config["buttons"]):
-            tree.insert("", "end", iid=str(i), values=(b_["name"], "Button %d" % (b_["button"] + 1), b_["key"], b_["device"]))
+            tree.insert("", "end", iid="b%d" % i, values=(
+                b_["name"] + ("  (toggle)" if b_.get("toggle") else ""), b_["key"], extra_text(b_, "long"),
+                extra_text(b_, "double"), "Button %d" % (b_["button"] + 1), b_["device"]))
+        for i, c in enumerate(config.get("chords", [])):
+            tree.insert("", "end", iid="c%d" % i, values=(
+                "%s (together)" % c["name"], c["key"], "-", "-", " + ".join(c.get("labels", [])), c.get("device", "")))
+        tree.configure(height=max(3, min(8, len(config["buttons"]) + len(config.get("chords", [])))))
+        build_chips()
         on = config.get("enabled", True)
         on_var.set("On" if on else "Off")
         if bool(en_var.get()) != bool(on):
@@ -1016,34 +1229,183 @@ def main_window():
         if "talk_label" in globals_box:
             globals_box["talk_label"]()
 
-    def pick_key_and_name(guid, device, button, label_):
+    def edit_button(entry, label_=None):
+        """One back button: its slot, toggle, and long / double press (each a slot of its own)."""
         win = tk.Toplevel(root)
-        win.title("New back button")
+        win.title("Back button")
         win.configure(bg=C["bg"])
         win.transient(root)
         win.grab_set()
-        tk.Label(win, text="%s on %s" % (label_, device)).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
-        tk.Label(win, text="Back button:").grid(row=1, column=0, sticky="w", **pad)
-        name_box = ttk.Combobox(win, values=core.BUTTON_NAMES, width=10)
-        name_box.set("Xbox" if label_.startswith("Xbox") else core.next_free_name(config))
+        lbl = lambda r, t: tk.Label(win, text=t, fg=C["ink"], bg=C["bg"]).grid(row=r, column=0, sticky="w", **pad)
+        tk.Label(win, text="%s on %s" % (label_ or "Button %d" % (entry["button"] + 1), entry["device"]),
+                 fg=C["mut"], bg=C["bg"]).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
+        lbl(1, "Back button:")
+        mine = [entry.get("name"), entry.get("long_name"), entry.get("double_name")]
+        slots = cf_binds.free_slots(config, keep=mine)
+        name_box = ttk.Combobox(win, values=slots, width=10, state="readonly")
+        name_box.set(entry.get("name") or (slots[0] if slots else "L4"))
         name_box.grid(row=1, column=1, sticky="w", **pad)
-        tk.Label(win, text="Sends key:").grid(row=2, column=0, sticky="w", **pad)
-        key_box = ttk.Combobox(win, values=core.KEY_ORDER, width=10, state="readonly")
-        key_box.set(core.next_free_key(config) or "F13")
-        key_box.grid(row=2, column=1, sticky="w", **pad)
+        lbl(2, "Long press:")
+        long_b = ttk.Combobox(win, values=["Off"] + slots, width=10, state="readonly")
+        long_b.set(entry.get("long_name") or "Off")
+        long_b.grid(row=2, column=1, sticky="w", **pad)
+        lbl(3, "Double press:")
+        dbl_b = ttk.Combobox(win, values=["Off"] + slots, width=10, state="readonly")
+        dbl_b.set(entry.get("double_name") or "Off")
+        dbl_b.grid(row=3, column=1, sticky="w", **pad)
+        tog = tk.BooleanVar(value=bool(entry.get("toggle")))
+        ttk.Checkbutton(win, text="Toggle: press once to hold it down, again to let go", variable=tog).grid(
+            row=4, column=0, columnspan=2, sticky="w", **pad)
+        tk.Label(win, fg=C["dim"], bg=C["bg"], wraplength=360, justify="left",
+                 text="With a long or double press set, a tap is sent when you let go (the app waits to see which "
+                      "it was). Toggle works only without them.").grid(row=5, column=0, columnspan=2, sticky="w", **pad)
+        msg = tk.Label(win, fg=C["red"], bg=C["bg"])
+        msg.grid(row=6, column=0, columnspan=2, sticky="w", **pad)
 
         def ok():
-            core.add_button(config, guid, device, button, key_box.get(), name_box.get().strip() or core.next_free_name(config))
+            picks = [name_box.get(), long_b.get(), dbl_b.get()]
+            real = [p for p in picks if p and p != "Off"]
+            if len(real) != len(set(real)):
+                msg.configure(text="Pick a different slot for each one.")
+                return
+            new = entry not in config["buttons"]
+            if new:
+                key = cf_binds.free_key(config)
+                if not key:
+                    msg.configure(text="All 12 keys (F13 - F24) are in use. Remove one first.")
+                    return
+                core.add_button(config, entry["guid"], entry["device"], entry["button"], key, name_box.get())
+                target = config["buttons"][-1]
+            else:
+                target = entry
+                target["name"] = name_box.get()
+            target["toggle"] = bool(tog.get()) and long_b.get() == "Off" and dbl_b.get() == "Off"
+            if not target["toggle"]:
+                target.pop("toggle", None)
+            for what, box in (("long", long_b), ("double", dbl_b)):
+                if not cf_binds.set_extra(config, target, what, box.get()):
+                    msg.configure(text="All 12 keys (F13 - F24) are in use. Remove one first.")
+                    save()
+                    return
             save()
             win.destroy()
-            named = name_box.get().strip() or "it"
-            status_var.set(("Saved. In WoW: Controller Forever > Buttons > Xbox Button, set it up, then press it."
-                            " (If the Xbox Game Bar opens too: Windows Settings > Gaming > Xbox Game Bar,"
-                            " turn off opening it with the controller button.)") if named == "Xbox" else
-                           "Saved. In WoW: Controller Forever > Back Buttons > set up %s, then press it." % named)
+            extra = [target.get(w + "_name") for w in ("long", "double") if target.get(w + "_name")]
+            status_var.set("Saved. In WoW: Controller Forever > Back Buttons > set up %s%s, pressing it the same way."
+                           % (target["name"], (" and " + " / ".join(extra)) if extra else ""))
 
-        ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=3, column=0, **pad)
-        ttk.Button(win, text="Cancel", command=win.destroy).grid(row=3, column=1, **pad)
+        ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=7, column=0, **pad)
+        ttk.Button(win, text="Cancel", command=win.destroy).grid(row=7, column=1, **pad)
+
+    def pick_key_and_name(guid, device, button, label_):
+        for b_ in config["buttons"]:
+            if b_["guid"] == guid and b_["button"] == button:
+                return edit_button(b_, label_)
+        edit_button({"guid": guid, "device": device, "button": button,
+                     "name": "Xbox" if label_.startswith("Xbox") else core.next_free_name(config)}, label_)
+
+    wiz = {"left": [], "seen": set()}
+
+    def wizard_learned(guid, device, button, kind, label_):
+        """Set Up Paddles: each press takes the next name; the same button twice is skipped."""
+        if kind == "regular":
+            status_var.set("That came in as %s - a normal button, or your controller copies it on that paddle "
+                           "(then try its other modes, or Steam Input). Press the paddle for %s." % (label_, wiz["left"][0]))
+            pads.learning = "wizard"
+            learn_box["deadline"] = time.time() + 15
+            return
+        elif (guid, button) in wiz["seen"]:
+            status_var.set("That paddle is set up already. Press another one.")
+            return wizard_ask()
+        else:
+            key = cf_binds.free_key(config)
+            if not key:
+                wiz["left"] = []
+                status_var.set("All 12 keys are in use.")
+                return
+            name = wiz["left"].pop(0)
+            core.add_button(config, guid, device, button, key, name)
+            wiz["seen"].add((guid, button))
+            save()
+        wizard_ask()
+
+    def wizard_ask():
+        if not wiz["left"]:
+            pads.learning = False
+            status_var.set("Paddles done. In WoW: Controller Forever > Back Buttons > set them up (it asks for L4, "
+                           "R4, L5, R5 in turn).")
+            return
+        pads.learning = "wizard"
+        learn_box["deadline"] = time.time() + 15
+        status_var.set("Press the paddle you want as %s (15 seconds; wait to stop)." % wiz["left"][0])
+
+    def wizard():
+        if not pads.devices:
+            messagebox.showinfo(APP_NAME, "No controller found. Plug it in (or connect it) and try again.")
+            return
+        wiz["left"] = cf_binds.wizard_next(config)
+        wiz["seen"] = {(b_["guid"], b_["button"]) for b_ in config["buttons"]}
+        if not wiz["left"]:
+            status_var.set("L4, R4, L5 and R5 are all set up already. Edit or remove one to change it.")
+            return
+        show_back(True)
+        wizard_ask()
+
+    chord_box = {"first": None}
+
+    def chord_learned(guid, device, button, kind, label_):
+        e = cf_binds.match_entry(config["buttons"], guid, device, button)
+        if not e:
+            pads.learning = False
+            status_var.set("Two together works with back buttons you've added here. Add that one first.")
+            return
+        if chord_box["first"] is None:
+            chord_box["first"] = (guid, device, button, e["name"])
+            pads.learning = "chord"
+            learn_box["deadline"] = time.time() + 10
+            status_var.set("Now press the second back button (%s + ...)." % e["name"])
+            return
+        g1, d1, b1, n1 = chord_box["first"]
+        chord_box["first"] = None
+        if b1 == button:
+            status_var.set("That's the same back button. Press + Two Together again.")
+            return
+        slots = cf_binds.free_slots(config)
+        if not slots or not cf_binds.free_key(config):
+            status_var.set("No free slot or key left. Remove one first.")
+            return
+        win = tk.Toplevel(root)
+        win.title("Two together")
+        win.configure(bg=C["bg"])
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, text="%s + %s pressed together is:" % (n1, e["name"]), fg=C["ink"], bg=C["bg"]).grid(
+            row=0, column=0, sticky="w", **pad)
+        sb = ttk.Combobox(win, values=slots, width=10, state="readonly")
+        sb.set(slots[0])
+        sb.grid(row=0, column=1, **pad)
+
+        def ok():
+            c = cf_binds.add_chord(config, guid, device, [b1, button], [n1, e["name"]], sb.get())
+            save()
+            win.destroy()
+            status_var.set("Saved: %s + %s sends %s. In WoW: Controller Forever > Back Buttons > set up %s, "
+                           "pressing both together." % (n1, e["name"], c["key"], c["name"]))
+
+        ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=1, column=0, **pad)
+        ttk.Button(win, text="Cancel", command=win.destroy).grid(row=1, column=1, **pad)
+
+    def add_chord():
+        if not config["buttons"]:
+            status_var.set("Add two back buttons first.")
+            return
+        chord_box["first"] = None
+        pads.learning = "chord"
+        learn_box["deadline"] = time.time() + 10
+        show_back(True)
+        status_var.set("Press the first of the two back buttons (10 seconds)...")
+
+    globals_box["wizard_learned"] = wizard_learned
+    globals_box["chord_learned"] = chord_learned
 
     def add():
         if not pads.devices:
@@ -1054,10 +1416,20 @@ def main_window():
         status_var.set("Press the back button now (10 seconds)...")
         show_back(True)
 
+    def edit(_=None):
+        sel = tree.selection()
+        if sel and sel[0].startswith("b"):
+            edit_button(config["buttons"][int(sel[0][1:])])
+
+    tree.bind("<Double-1>", edit)
+
     def remove():
-        for iid in tree.selection():
-            b_ = config["buttons"][int(iid)]
-            core.remove_button(config, b_["guid"], b_["button"])
+        for iid in sorted(tree.selection(), reverse=True):
+            if iid.startswith("c"):
+                cf_binds.remove_chord(config, int(iid[1:]))
+            else:
+                b_ = config["buttons"][int(iid[1:])]
+                core.remove_button(config, b_["guid"], b_["button"])
         save()
 
     def toggle():
@@ -1065,7 +1437,10 @@ def main_window():
         save()
 
     ttk.Button(bar, style="Accent.TButton", text="+ Add Back Button", command=add).pack(side="left")
-    ttk.Button(bar, style="Ghost.TButton", text="Remove", command=remove).pack(side="left", padx=6)
+    ttk.Button(bar, style="Accent.TButton", text="Set Up Paddles", command=wizard).pack(side="left", padx=6)
+    ttk.Button(bar, style="Ghost.TButton", text="+ Two Together", command=add_chord).pack(side="left")
+    ttk.Button(bar2, style="Ghost.TButton", text="Edit", command=edit).pack(side="left")
+    ttk.Button(bar2, style="Ghost.TButton", text="Remove", command=remove).pack(side="left", padx=6)
 
     # The words on screen: a small always-on-top strip near the bottom
     # (a game in exclusive full screen hides it; borderless / windowed shows it).
@@ -1142,6 +1517,14 @@ def main_window():
                     overlay_show(msg[1], 2.5)
                 elif msg[0] == "heard":
                     heard_var.set(msg[1])
+                elif msg[0] == "learned" and msg[6] == "wizard":
+                    globals_box["wizard_learned"](msg[1], msg[2], msg[3], msg[4], msg[5])
+                elif msg[0] == "learned" and msg[6] == "chord":
+                    globals_box["chord_learned"](msg[1], msg[2], msg[3], msg[4], msg[5])
+                elif msg[0] == "learned" and msg[6] == "gyro":
+                    globals_box["gyro_learned"](msg[1], msg[2], msg[3], msg[4], msg[5])
+                elif msg[0] == "held":
+                    globals_box["chip_held"](msg[1], msg[2], msg[3], msg[4])
                 elif msg[0] == "learned":
                     _, guid, device, button, kind, label, _, _ = msg
                     if kind == "regular":
@@ -1153,7 +1536,10 @@ def main_window():
                         pick_key_and_name(guid, device, button, label)
                 elif msg[0] == "press":
                     _, device, label, key = msg
-                    press_var.set("Last press: %s on %s%s" % (label, device, (" -> " + key) if key else ""))
+                    if device:
+                        press_var.set("Last press: %s on %s%s" % (label, device, (" -> " + key) if key else ""))
+                    elif key:
+                        press_var.set("Sent %s (long / double press)" % key)
                 elif msg[0] == "engine":
                     engine_var.set(msg[1])
                     low = msg[1].lower()
@@ -1166,6 +1552,23 @@ def main_window():
         if overlay["hide_at"] and time.time() > overlay["hide_at"]:
             overlay_hide()
         tick["n"] = tick.get("n", 0) + 1
+        if tick["n"] % 40 == 1 and "gyro" in globals_box:  # (every 2 s: gyro status + battery)
+            g = globals_box["gyro"]
+            gyro_status.set(g.status)
+            bat, low = [], []
+            if g.battery:
+                bat.append("%s %d%%%s" % (g.battery[0], g.battery[1], " (charging)" if g.battery[2] else ""))
+                if g.battery[1] <= 15 and not g.battery[2]:
+                    low.append(bat[-1])
+            for slot, pct, wired in cf_gyro.xbox_battery():
+                if pct is not None:
+                    bat.append("Xbox pad %d%%" % pct)
+                    if pct <= 15:
+                        low.append(bat[-1])
+            battery_var.set(("Battery: " + ", ".join(bat)) if bat else "")
+            if low and not globals_box.get("low_told"):
+                globals_box["low_told"] = True
+                status_var.set("Controller battery low: " + ", ".join(low))
         if tick["n"] % 100 == 0:  # (every 5 s: a stuck engine load is retried)
             voice.ensure_loaded(core.engine_to_load(config))
         root.after(50, poll)
@@ -1177,9 +1580,47 @@ def main_window():
             pass
         pads.stopping = True
         pads.join(timeout=1)
+        if "gyro" in globals_box:
+            globals_box["gyro"].stopping = True
+        if tray_box.get("tray"):
+            tray_box["tray"].stop()
         root.destroy()
 
-    root.protocol("WM_DELETE_WINDOW", closing)
+    # (3.11) tray icon: click = show, right click = Show / Quit; the X hides when Close to the tray is on
+    tray_box = {"q": queue.Queue()}
+    if sys.platform == "win32":
+        try:
+            tray_box["tray"] = cf_tray.Tray("%s %s" % (APP_NAME, VERSION), lambda: tray_box["q"].put("show"),
+                                            lambda: tray_box["q"].put("quit"))
+            tray_box["tray"].start()
+        except Exception as err:
+            core.note("tray icon failed: %s" % err)
+
+    def x_pressed():
+        if config.get("close_to_tray") and tray_box.get("tray"):
+            root.withdraw()
+        else:
+            closing()
+
+    def tray_poll():
+        try:
+            while True:
+                what = tray_box["q"].get_nowait()
+                if what == "show":
+                    root.deiconify()
+                    root.lift()
+                    root.focus_force()
+                elif what == "quit":
+                    closing()
+                    return
+        except queue.Empty:
+            pass
+        root.after(200, tray_poll)
+
+    root.protocol("WM_DELETE_WINDOW", x_pressed)
+    tray_poll()
+    if "--tray" in sys.argv and tray_box.get("tray"):
+        root.withdraw()  # (started with Windows: hidden in the tray)
     refresh()
     poll()
     # (the window opens as tall as the page, up to most of the screen)
