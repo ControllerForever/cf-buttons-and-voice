@@ -211,8 +211,13 @@ def velocity(rate, cfg):
     return fx, fy
 
 
-def smooth(old, new, keep=0.35):
-    """(pure) A little of the last speed kept: hand shake evens out, a real turn still comes through."""
+def smooth(old, new, keep=None, slow=None):
+    """(pure) Some of the last speed kept (Steam's tiered smoothing): slow, small movement - a hand
+    trembling - is smoothed a lot, a real turn only a little so it stays quick.
+    slow = px/s below which it counts as small (default: 4 degrees a second at this speed)."""
+    if keep is None:
+        mag = abs(new[0]) + abs(new[1])
+        keep = 0.8 if slow and mag < slow else 0.35
     return old[0] * keep + new[0] * (1 - keep), old[1] * keep + new[1] * (1 - keep)
 
 
@@ -287,7 +292,7 @@ class Gyro(threading.Thread):
         self.vel, self.vel_at = (0.0, 0.0), 0.0   # (px/s from the last report)
         self.mover_started = False
 
-    GLIDE = 0.004  # s between pointer steps (~250 a second): smooth between the pad's ~60 reports
+    GLIDE = 0.001  # s between pointer steps (~1000 a second, ~1 px each: smooth on a 480 Hz screen too)
 
     def glide(self):
         """Moves the pointer in small steps at the speed the last report gave (3.11, owner: speed 40
@@ -401,7 +406,7 @@ class Gyro(threading.Thread):
                         if dx or dy:
                             self.move(dx, dy)
                     continue
-                self.vel = smooth(self.vel, velocity(rate, self.config))
+                self.vel = smooth(self.vel, velocity(rate, self.config), slow=4.0 * self.config.get("gyro_speed", 16.0))
                 self.vel_at = now
         finally:
             try:

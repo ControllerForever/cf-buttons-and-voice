@@ -133,8 +133,10 @@ class Gyro312(unittest.TestCase):
         self.assertEqual(cf_gyro.velocity((0, 10, 0), {"gyro_speed": 40}), (-400, 0))
         self.assertEqual(cf_gyro.velocity((0, 0.3, 0), {"gyro_speed": 40}), (0, 0))
         self.assertEqual(cf_gyro.velocity((10, 0, 0), {"gyro_speed": 40, "gyro_invert_y": True}), (0, 400))
-        v = cf_gyro.smooth((0, 0), (100, 0))
-        self.assertTrue(50 < v[0] < 100)
+        v = cf_gyro.smooth((0, 0), (1000, 0), slow=160)
+        self.assertTrue(500 < v[0] < 1000)  # (a real turn comes through quickly)
+        v = cf_gyro.smooth((0, 0), (100, 0), slow=160)
+        self.assertTrue(v[0] < 30)  # (a tremble is mostly smoothed away)
 
     def test_to_mouse(self):
         import cf_gyro
