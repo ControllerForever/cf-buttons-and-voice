@@ -118,6 +118,8 @@ class Gyro312(unittest.TestCase):
         self.assertTrue(p["charging"])
         p = cf_gyro.parse("switch", self.report(49, 0x30, 19, [0, 0, 1425], [(2, 0x80)]))
         self.assertAlmostEqual(p["gyro"][1], 100, delta=0.1)  # (z = yaw)
+        p = cf_gyro.parse("switch", self.report(49, 0x30, 19, [0, 1425, 0], [(2, 0x80)]))
+        self.assertAlmostEqual(p["gyro"][0], -100, delta=0.1)  # (y = pitch, flipped)
         self.assertEqual(p["battery"], 100)
 
     def test_to_mouse(self):
@@ -135,6 +137,13 @@ class Gyro312(unittest.TestCase):
             dx, dy, rest = cf_gyro.to_mouse((0, 5, 0), 0.01, cfg, rest)
             total += dx
         self.assertEqual(total, -5)
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows only")
+    def test_mouse_move_accepted(self):
+        """Windows takes the move (a wrong INPUT size = 0 taken, error 87). Moves 1 px right and back."""
+        import cf_gyro
+        self.assertEqual(cf_gyro.mouse_move(1, 0), 1)
+        self.assertEqual(cf_gyro.mouse_move(-1, 0), 1)
 
     def test_bias(self):
         import cf_gyro

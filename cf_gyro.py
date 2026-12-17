@@ -64,7 +64,8 @@ def parse(kind, report):
         # (sensor axes: x = roll, y = pitch, z = yaw)
         gx, gy, gz = (_i16(r, 19 + 2 * i) / PER_DEG["switch"] for i in range(3))
         b = r[2]
-        return {"gyro": (gy, gz, gx), "battery": {8: 100, 6: 70, 4: 40, 2: 15, 0: 3}.get((b >> 5) << 1, None),
+        # (pitch flipped: checked on the owner's Switch Pro 12-17, up / down felt inverted)
+        return {"gyro": (-gy, gz, gx), "battery": {8: 100, 6: 70, 4: 40, 2: 15, 0: 3}.get((b >> 5) << 1, None),
                 "charging": bool(b & 0x10)}
     return None
 
@@ -176,7 +177,7 @@ def xbox_battery():
 
 def mouse_move(dx, dy):
     if sys.platform != "win32" or not (dx or dy):
-        return
+        return 0
     import ctypes
     from ctypes import wintypes
 
@@ -185,10 +186,12 @@ def mouse_move(dx, dy):
                     ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
 
     class INPUT(ctypes.Structure):
-        _fields_ = [("type", wintypes.DWORD), ("mi", MOUSEINPUT), ("pad", ctypes.c_byte * 8)]
+        # (no padding of our own: Windows wants exactly its INPUT size - 40 bytes on 64-bit -
+        # else it refuses every move with error 87; found on the owner's Switch Pro 12-17)
+        _fields_ = [("type", wintypes.DWORD), ("mi", MOUSEINPUT)]
 
     inp = INPUT(0, MOUSEINPUT(int(dx), int(dy), 0, 0x0001, 0, 0))
-    ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+    return ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
 class Gyro(threading.Thread):
