@@ -96,19 +96,22 @@ Turn the controller to move the mouse, like Steam Input's Gyro to Mouse, without
 
 ## App
 
+The window has five pages on the left: **Voice**, **Chat**, **Back Buttons**, **Gyro Aim** and **App**. Hover a setting's name (or its ⓘ) for what it does.
+
+- **Open with WoW:** the app waits in the tray and sleeps (mic, buttons and virtual controller off) until WoW is running. It wakes up when the game opens (on the taskbar, minimised) and goes back to the tray when the game closes. Turning it on also turns on Start with Windows: the app has to be running to see WoW start.
 - **Start with Windows:** the app opens hidden in the tray (icons by the clock) when you sign in.
 - **Close to the tray:** the window's X hides it and the app keeps working; click the tray icon to show it, right-click > Quit to close it.
 - The **battery** of a DualSense / DualShock 4 (and wireless Xbox pads) shows at the top; the app tells you once when it's low.
 
 ## Back buttons (optional)
 
-Click **BACK BUTTONS** at the bottom of the window to open that part.
+Open the **Back Buttons** page.
 
 1. **Set Up Paddles**: press your paddles in turn - they become L4, R4, L5, R5 (F13 - F16). Or **+ Add Back Button** for one at a time (also the Xbox button, E1 - E4, G1 - G5).
 2. In WoW: Controller Forever > Back Buttons > set them up and press each one.
-3. The chips under the controller list light up while you hold a back button - check them before you go into WoW.
+3. Each back button's chip lights up while you hold it - check them before you go into WoW.
 
-**Steam Input style extras (from 3.11).** Double-click a back button (or **Edit**) to give it more:
+**Steam Input style extras (from 3.11).** Click the pencil on a back button to give it more:
 - **Long press:** holding it past the **Long press after** time sends another key (its own back button slot in WoW, E1 for example).
 - **Double press:** a quick second press sends another key (held while you hold that second press).
 - **Toggle:** press once and its key stays held; press again to let go.
@@ -118,7 +121,9 @@ With a long or double press set, a tap is sent when you let go (the app has to w
 
 Back buttons follow your controller when it comes back over Bluetooth instead of USB (or the other way round).
 
-**Want a back button as LT or RT?** That's in the addon: Controller Forever > Buttons > Modifiers. It needs the paddle to reach WoW as a controller button, not a key.
+**A back button as LT, RT, LT + LB, RT + RB... (from 3.11).** Click the pencil and pick **Acts as**. This works for paddles that come in as a key too (a Scuf through iCUE, for example). It needs the **virtual controller**: the app makes a virtual Xbox controller that copies your real one plus the paddles, and hides your real one from games while the app runs, so WoW sees one pad. Your real controller shows again when you close the app or press **Show my controller**.
+
+The virtual controller needs two free drivers by Nefarius: **ViGEmBus** and **HidHide**. If they're missing, press **Install Drivers**: the app downloads them from Nefarius' GitHub, only runs them if Windows confirms they're signed by Nefarius, and Windows asks you to say Yes. You may need to restart Windows after.
 
 - **The Xbox button:** add it like a back button and name it Xbox; in WoW: Controller Forever > Buttons > Xbox Button. If the Xbox Game Bar opens too: Windows Settings > Gaming > Xbox Game Bar, turn off opening it with the controller button.
 - **"That came in as A"** (or another button): your controller copies that button on the back button inside the controller itself (many GameSir and 8BitDo pads do). Try the controller's other modes (XInput / DInput / Switch) or its own app.
