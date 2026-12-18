@@ -234,6 +234,26 @@ class Mirror311(unittest.TestCase):
                           {"deviceInstancePath": "HID\\C", "present": True, "gamingDevice": False}]}]
         self.assertEqual(cf_hide.pick(g), ["HID\\A"])
 
+    def test_hide_both_sides_not_ours(self):
+        """(owner's Scuf 12-17: WoW still saw it through XInput) the XInput part is hidden too;
+        our virtual pad (on the ROOT bus) never is, by either part."""
+        import cf_hide
+        g = [{"devices": [
+            {"present": True, "gamingDevice": True, "deviceInstancePath": "HID\\VID_045E&PID_028E&IG_03\\A",
+             "baseContainerDeviceInstancePath": "USB\\VID_1B1C&PID_3A08\\X"},
+            {"present": True, "gamingDevice": True, "deviceInstancePath": "HID\\VID_045E&PID_028E&IG_00\\V",
+             "baseContainerDeviceInstancePath": "USB\\VID_045E&PID_028E\\01"}]}]
+        x = [("USB\\VID_045E&PID_028E\\8&1", "USB\\VID_1B1C&PID_3A08&MI_03\\7"),
+             ("USB\\VID_045E&PID_028E\\01", "ROOT\\SYSTEM\\0004")]
+        self.assertEqual(cf_hide.pick(g, x), ["HID\\VID_045E&PID_028E&IG_03\\A", "USB\\VID_045E&PID_028E\\8&1"])
+        self.assertEqual(cf_hide.pick([], []), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows")
+    def test_xusb_list_reads(self):
+        import cf_hide
+        for inst, parent in cf_hide.xusb_devices():
+            self.assertTrue(inst and isinstance(parent, str))
+
     def test_acts_saved(self):
         import json, os, tempfile
         import cf_backbuttons_core as core

@@ -1252,19 +1252,47 @@ def main_window():
             vstat_var.set(problem)
             return
         # (the real pads are listed BEFORE the virtual one exists: it must never end up hidden too)
-        paths = cf_hide.pick(cf_hide.gaming())
+        paths = cf_hide.wanted()
         if not mirror.start():
             vstat_var.set(mirror.problem)
             return
         pads.mirror = mirror
         cf_hide.hide(paths)
+        hide_box["paths"] = set(paths)
         core.note("virtual controller on; hid %d controller part(s) from games" % len(paths))
         vstat_var.set("On: WoW sees the virtual controller (real one hidden).")
+        if not paths:
+            vstat_var.set("On. No real controller found yet: it's hidden as soon as it turns on.")
+
+    hide_box = {"paths": set(), "busy": False}
+
+    def rehide():
+        """(owner's Scuf, 12-17) a wireless pad that wakes up or reconnects comes back with a new id:
+        every 3 s while the virtual controller is on, hide whatever real pads are there now."""
+        if hide_box["busy"] or not mirror.on():
+            return
+        hide_box["busy"] = True
+
+        def work():
+            try:
+                want = set(cf_hide.wanted())
+                if mirror.on() and want and (want != hide_box["paths"] or not cf_hide.hidden_now()):
+                    cf_hide.hide(sorted(want))
+                    core.note("virtual controller: hid %d controller part(s) again (a pad came back)" % len(want))
+                    hide_box["paths"] = want
+            except Exception as err:
+                core.note("rehide failed: %s" % err)
+            finally:
+                hide_box["busy"] = False
+        threading.Thread(target=work, daemon=True).start()
+
+    globals_box["rehide"] = rehide
 
     def vpad_stop():
         pads.mirror = None
         mirror.stop()
         cf_hide.show_all()
+        hide_box["paths"] = set()
         vstat_var.set("Off")
 
     def vpad_changed():
@@ -1913,6 +1941,8 @@ def main_window():
             if low and not globals_box.get("low_told"):
                 globals_box["low_told"] = True
                 status_var.set("Controller battery low: " + ", ".join(low))
+        if tick["n"] % 60 == 30 and "rehide" in globals_box:
+            globals_box["rehide"]()
         if tick["n"] % 40 == 5:  # (every 2 s: Open with WoW)
             globals_box["wow_tick"]()
         if tick["n"] % 100 == 0:  # (every 5 s: a stuck engine load is retried)
