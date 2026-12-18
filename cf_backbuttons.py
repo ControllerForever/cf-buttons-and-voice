@@ -49,6 +49,7 @@ class Pads(threading.Thread):
         self.lock = threading.Lock()
         self.mirror = None         # (3.11: cf_mirror.Mirror while the virtual controller is on)
         self.virtual_ids = set()   # (its own joystick ids: never read back)
+        self.claimed_at = None
         self.asleep = False        # (3.11 Open with WoW: no WoW running = buttons and keys do nothing)
         self.gyro_held = False     # (3.11: the gyro button held / toggled on)
         self.gyro_toggled = False
@@ -184,8 +185,10 @@ class Pads(threading.Thread):
                 except Exception:
                     by_index, axes = {}, {}
             m = self.mirror
+            # (one claim per start: after Open with WoW turns it off and on again, the new one is ours too)
             if m is not None and m.on() and time.time() - m.started_at < 4 and "xbox 360" in joy.get_name().lower() \
-                    and not self.virtual_ids:
+                    and self.claimed_at != m.started_at:
+                self.claimed_at = m.started_at
                 self.virtual_ids.add(joy.get_instance_id())  # (our own virtual pad showing up)
                 core.note("controller: our virtual pad showed up (id %d)" % joy.get_instance_id())
                 return
@@ -196,6 +199,7 @@ class Pads(threading.Thread):
             self.out.put(("devices", self.device_list()))
         elif event.type == pygame.JOYDEVICEREMOVED:
             dev = self.devices.pop(event.instance_id, None)
+            self.virtual_ids.discard(event.instance_id)
             core.note("controller gone: id %d%s" % (event.instance_id, (" (%s)" % dev["name"]) if dev else ""))
             if dev:
                 with self.lock:
@@ -1464,6 +1468,8 @@ def main_window():
                 root.after(1500, lambda: None if pads.asleep or mirror.on() else vpad_start())
             engine_var.set(globals_box.get("engine_text") or "Speech engine: ready")
             globals_box["engine_dot"].configure(fg=C["grn"])
+            if config.get("open_with_wow") and root.state() == "withdrawn":
+                root.iconify()  # (owner: opens with WoW - on the taskbar, minimised, never over the game)
         else:
             core.note("asleep: waiting for WoW")
             voice.set_always(False)
@@ -1471,6 +1477,8 @@ def main_window():
                 vpad_stop()
             engine_var.set("Asleep: waiting for WoW to start")
             globals_box["engine_dot"].configure(fg=C["dim"])
+            if config.get("open_with_wow") and was is not None and tray_box.get("tray"):
+                root.withdraw()  # (owner: "I closed wow and it stayed open" - closes with WoW, into the tray)
 
     globals_box["wow_tick"] = wow_tick
 
