@@ -180,13 +180,16 @@ class Pads(threading.Thread):
             if m is not None and m.on() and time.time() - m.started_at < 4 and "xbox 360" in joy.get_name().lower() \
                     and not self.virtual_ids:
                 self.virtual_ids.add(joy.get_instance_id())  # (our own virtual pad showing up)
+                core.note("controller: our virtual pad showed up (id %d)" % joy.get_instance_id())
                 return
+            core.note("controller found: %s (id %d)" % (joy.get_name(), joy.get_instance_id()))
             self.devices[joy.get_instance_id()] = {"guid": joy.get_guid(), "name": joy.get_name(),
                                                    "by_index": by_index, "joy": joy, "axes": axes,
                                                    "buttons": joy.get_numbuttons(), "lt": False, "rt": False}
             self.out.put(("devices", self.device_list()))
         elif event.type == pygame.JOYDEVICEREMOVED:
             dev = self.devices.pop(event.instance_id, None)
+            core.note("controller gone: id %d%s" % (event.instance_id, (" (%s)" % dev["name"]) if dev else ""))
             if dev:
                 with self.lock:
                     # (another one of the same kind may still be in)
@@ -738,6 +741,42 @@ def main_window():
         return tk.Label(parent, text=text, fg=C["bg"] if hot else C["ink"], bg=C["gold"] if hot else C["pan2"],
                         font=("Segoe UI Semibold", 9), padx=8, pady=1)
 
+    def text_sheet(title, hint, lines, on_save, extra=None):
+        """(owner: "opens a separate window, I don't like that") a list editor drawn over the window,
+        like the language picker; returns nothing, on_save(text) is called on Save."""
+        sh = tk.Frame(root, bg=C["bg"])
+        sh.place(x=0, y=0, relwidth=1, relheight=1)
+        hd = tk.Frame(sh, bg=C["bg"])
+        hd.pack(fill="x", padx=26, pady=(18, 4))
+        back_ = tk.Label(hd, text="\uE72B", font=("Segoe MDL2 Assets", 12), fg=C["mut"], bg=C["bg"], cursor="hand2")
+        back_.pack(side="left", padx=(0, 10))
+        label(hd, title, font=("Segoe UI Semibold", 17)).pack(side="left")
+        label(sh, hint, fg=C["mut"]).pack(anchor="w", padx=28, pady=(0, 10))
+        foot_ = tk.Frame(sh, bg=C["bg"])
+        foot_.pack(side="bottom", fill="x", padx=26, pady=(10, 18))
+        edge = tk.Frame(sh, bg=C["line"])
+        edge.pack(fill="both", expand=True, padx=26)
+        box = tk.Text(edge, bg=C["pan"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=0, padx=12, pady=10,
+                      font=("Segoe UI", 11), wrap="word", undo=True, selectbackground=C["blue"])
+        box.pack(fill="both", expand=True, padx=1, pady=1)
+        box.insert("1.0", chr(10).join(lines))
+        box.focus_set()
+
+        def close_(_=None):
+            sh.destroy()
+
+        def save_():
+            on_save(box.get("1.0", "end"))
+            close_()
+
+        back_.bind("<Button-1>", close_)
+        ttk.Button(foot_, text="Save", style="Accent.TButton", command=save_).pack(side="left")
+        ttk.Button(foot_, text="Cancel", style="Ghost.TButton", command=close_).pack(side="left", padx=6)
+        if extra:
+            ttk.Button(foot_, text=extra[0], style="Ghost.TButton", command=lambda: extra[1](box)).pack(side="right")
+        sh.bind("<Escape>", close_)
+        box.bind("<Escape>", close_)
+
     # ---- update bar (3.11, owner 12-17): shows only when GitHub has a newer version
     import cf_update
     upd = {"info": None, "busy": False, "msg": None, "shown": False}
@@ -949,7 +988,7 @@ def main_window():
                                          on_close=lambda: show_language(flash=True))
         picker["p"].open()
 
-    ttk.Button(lang_right, style="Ghost.TButton", text="Change", command=open_picker).pack(side="right")
+    ttk.Button(lang_right, style="Ghost.TButton", text="Change Language", command=open_picker).pack(side="right")
     _, mic_right = cf_ui.row(b, C, "Microphone")
     mics = ["System default"] + [name for _, name in cf_voice.microphones()]
     mic_box = ttk.Combobox(mic_right, values=mics, state="readonly", width=26)
@@ -1008,30 +1047,15 @@ def main_window():
         status_var.set("WoW words: %s." % ("On" if config["wow_words"] else "Off - plain words"))
 
     def my_words():
-        win = tk.Toplevel(root)
-        win.title("My words")
-        win.configure(bg=C["bg"])
-        win.transient(root)
-        win.grab_set()
-        tk.Label(win, wraplength=380, justify="left",
-                 text="One per line: your characters, guild, friends... (e.g. Diail)").pack(anchor="w", **pad)
-        box = tk.Text(win, width=40, height=12, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=6)
-        box.insert("1.0", chr(10).join(config.get("custom_words", [])))
-        box.pack(fill="both", expand=True, **pad)
-
-        def ok():
+        def done(text):
             import wow_vocab
-            config["custom_words"] = wow_vocab.clean_custom(box.get("1.0", "end"))
+            config["custom_words"] = wow_vocab.clean_custom(text)
             save()
             voice.set_words(config.get("wow_words", True), config["custom_words"])
-            win.destroy()
             status_var.set("My words: %d saved%s." % (len(config["custom_words"]), "" if config.get("wow_words", True)
                                                        else " (turn WoW words on to use them)"))
-
-        buttons = tk.Frame(win, bg=C["bg"])
-        buttons.pack(fill="x", **pad)
-        ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
-        ttk.Button(buttons, text="Cancel", style="Ghost.TButton", command=win.destroy).pack(side="left", padx=6)
+        text_sheet("My words", "One per line: your characters, guild, friends... spelt your way (e.g. Diail).",
+                   config.get("custom_words", []), done)
 
     b = group(pc, "Words")
     cf_ui.toggle_row(b, C, art, "WoW words", wow_var, wow_changed, "Zones, spells, LFG, OOM... spelt the game's way")
@@ -1057,31 +1081,15 @@ def main_window():
     toggles(b, [("Numbers as digits", digits_var, "\"pull in ten\" is typed \"pull in 10\"")])
 
     def swaps_editor():
-        win = tk.Toplevel(root)
-        win.title("Word swaps")
-        win.configure(bg=C["bg"])
-        win.transient(root)
-        win.grab_set()
-        tk.Label(win, wraplength=400, justify="left",
-                 text="One per line: heard = typed   (them = dem,  are you = r u)").pack(anchor="w", **pad)
-        box = tk.Text(win, width=40, height=12, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=6)
-        box.insert("1.0", chr(10).join(config.get("talk_swaps", [])))
-        box.pack(fill="both", expand=True, **pad)
-
-        def troll():
-            box.insert("end", ("" if not box.get("1.0", "end").strip() else chr(10)) + chr(10).join(TROLL_SWAPS))
-
-        def ok():
-            config["talk_swaps"] = ["%s = %s" % (a, b_) for a, b_ in cf_text.parse_swaps(box.get("1.0", "end"))]
+        def done(text):
+            config["talk_swaps"] = ["%s = %s" % (a, b_) for a, b_ in cf_text.parse_swaps(text)]
             save()
-            win.destroy()
             status_var.set("Word swaps: %d saved." % len(config["talk_swaps"]))
 
-        buttons = tk.Frame(win, bg=C["bg"])
-        buttons.pack(fill="x", **pad)
-        ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
-        ttk.Button(buttons, text="Cancel", style="Ghost.TButton", command=win.destroy).pack(side="left", padx=6)
-        ttk.Button(buttons, text="Add troll talk", style="Ghost.TButton", command=troll).pack(side="right")
+        def troll(box):
+            box.insert("end", ("" if not box.get("1.0", "end").strip() else chr(10)) + chr(10).join(TROLL_SWAPS))
+        text_sheet("Word swaps", "One per line: what it hears = what it types   (them = dem,  are you = r u)",
+                   config.get("talk_swaps", []), done, ("Add troll talk", troll))
 
     _, right = cf_ui.row(b, C, "Word swaps", "Your own swaps: them = dem, you = ya...")
     ttk.Button(right, style="Ghost.TButton", text="Edit", command=swaps_editor).pack(side="right")
@@ -1269,11 +1277,11 @@ def main_window():
     # timing (Steam Input's long press time / double press gap)
     tcard = group(pbk, "Timing")
     _, right = cf_ui.row(tcard, C, "Long press after")
-    long_box = ttk.Combobox(right, values=["250 ms", "300 ms", "400 ms", "500 ms", "700 ms", "1000 ms"], width=8, state="readonly")
+    long_box = ttk.Combobox(right, values=["150 ms", "200 ms", "250 ms", "300 ms", "400 ms", "500 ms", "700 ms", "1000 ms"], width=8, state="readonly")
     long_box.set("%d ms" % config.get("long_ms", cf_binds.LONG_MS))
     long_box.pack(side="right")
     _, right = cf_ui.row(tcard, C, "Double press within")
-    dbl_box = ttk.Combobox(right, values=["150 ms", "200 ms", "250 ms", "300 ms", "400 ms"], width=8, state="readonly")
+    dbl_box = ttk.Combobox(right, values=["100 ms", "120 ms", "150 ms", "200 ms", "250 ms", "300 ms", "400 ms"], width=8, state="readonly")
     dbl_box.set("%d ms" % config.get("double_ms", cf_binds.DOUBLE_MS))
     dbl_box.pack(side="right")
 
