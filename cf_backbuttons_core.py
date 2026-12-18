@@ -10,6 +10,7 @@ no macros, no repeats, no timing.
 """
 import json
 import os
+import re
 
 # key name -> (virtual-key code, scan code) for SendInput
 KEYS = {
@@ -624,6 +625,7 @@ def load_config(path=None):
             "close_to_tray": data.get("close_to_tray") is True,
             "virtual_pad": data.get("virtual_pad") is True,
             "show_gyro": data.get("show_gyro") is True,
+            "open_with_wow": data.get("open_with_wow") is True,
             "ui_page": data.get("ui_page") if data.get("ui_page") in ("voice", "chat", "back", "gyro", "app") else "voice",
             "gyro_mode": data.get("gyro_mode") if data.get("gyro_mode") in ("off", "always", "rt", "lt", "button", "toggle") else "off",
             "gyro_button": _clean_gyro_button(data.get("gyro_button")),
@@ -662,6 +664,15 @@ def _clean_swaps(swaps):
     """The player's own word swaps from the settings: ["them = dem", ...]."""
     import cf_text
     return ["%s = %s" % (a, b) for a, b in cf_text.parse_swaps(swaps if isinstance(swaps, list) else [])]
+
+
+WOW_EXE = re.compile(r"^wow(classic)?[a-z]?(-64)?\.exe$")
+
+
+def is_wow_exe(name):
+    """(pure) A running program is the game: Wow.exe, WowClassic.exe, WowT.exe, Wow-64.exe...
+    (not WowUp.exe or other tools that start with "wow")."""
+    return bool(WOW_EXE.match(os.path.basename(str(name or "")).lower()))
 
 
 def is_wow_window(exe, title=""):

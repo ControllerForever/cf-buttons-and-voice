@@ -305,5 +305,42 @@ class Tray312(unittest.TestCase):
         self.assertEqual(cf_tray.run_line(r"C:\a b\CF.exe"), '"C:\\a b\\CF.exe" --tray')
 
 
+class OpenWithWow311(unittest.TestCase):
+    """(owner: "Can we connect this application to open with wow?")"""
+
+    def test_game_programs(self):
+        import cf_backbuttons_core as core
+        for name in ("Wow.exe", "WowClassic.exe", "WowT.exe", "Wow-64.exe", "wowb.exe", r"C:\Games\Wow.exe"):
+            self.assertTrue(core.is_wow_exe(name), name)
+        for name in ("WowUp.exe", "WowUp-CF.exe", "WowVoiceProxy.exe", "notwow.exe", "Wow.dll", "", None):
+            self.assertFalse(core.is_wow_exe(name), name)
+
+    def test_setting_kept(self):
+        import cf_backbuttons_core as core
+        import json, os, tempfile
+        d = tempfile.mkdtemp()
+        old = os.environ.get("APPDATA")
+        os.environ["APPDATA"] = d
+        try:
+            self.assertFalse(core.load_config().get("open_with_wow"))
+            os.makedirs(os.path.join(d, "CFBackButtons"))
+            with open(os.path.join(d, "CFBackButtons", "config.json"), "w") as f:
+                json.dump({"open_with_wow": True, "ui_page": "gyro"}, f)
+            c = core.load_config()
+            self.assertTrue(c["open_with_wow"])
+            self.assertEqual(c["ui_page"], "gyro")
+        finally:
+            if old is None:
+                os.environ.pop("APPDATA", None)
+            else:
+                os.environ["APPDATA"] = old
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows")
+    def test_programs_listed(self):
+        import cf_wowwatch
+        names = cf_wowwatch.programs()
+        self.assertTrue(any(n.lower() == "python.exe" for n in names) or len(names) > 10)
+
+
 if __name__ == "__main__":
     unittest.main()

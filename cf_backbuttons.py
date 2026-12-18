@@ -49,6 +49,7 @@ class Pads(threading.Thread):
         self.lock = threading.Lock()
         self.mirror = None         # (3.11: cf_mirror.Mirror while the virtual controller is on)
         self.virtual_ids = set()   # (its own joystick ids: never read back)
+        self.asleep = False        # (3.11 Open with WoW: no WoW running = buttons and keys do nothing)
         self.gyro_held = False     # (3.11: the gyro button held / toggled on)
         self.gyro_toggled = False
 
@@ -103,6 +104,12 @@ class Pads(threading.Thread):
             import cf_keyhook
             self.hook = cf_keyhook.KeyHook()
             self.hook.start()
+        if self.asleep and not learning:
+            if self.hook.watch or self.hook.watch_any:
+                self.hook.set_watch(set())
+                self.hook.set_watch_any(set())
+            self.keys_held = set()
+            return
         config = self.mapper.config
         talk_keys = core.keyboard_talk_keys(config)
         # (3.11, owner: iCUE sends a Scuf paddle as a KEY - "a KEYBOARD press first then the
@@ -240,6 +247,8 @@ class Pads(threading.Thread):
                 target, self.learning = self.learning, False
                 kind, label = core.classify(button, dev["by_index"])
                 self.out.put(("learned", dev["guid"], dev["name"], button, kind, label, target, mods))
+                return
+            if self.asleep:
                 return
             config = self.mapper.config
             gb = config.get("gyro_button")
@@ -937,7 +946,7 @@ def main_window():
         config["talk_wow_only"], config["talk_digits"] = bool(wowonly_var.get()), bool(digits_var.get())
         config["talk_always"], config["talk_sounds"], config["talk_overlay"] = bool(always_var.get()), bool(sounds_var.get()), bool(overlay_var.get())
         save()
-        voice.set_always(config["talk_always"], config.get("talk_mic"))
+        voice.set_always(config["talk_always"] and not pads.asleep, config.get("talk_mic"))
         if not config["talk_overlay"]:
             overlay_hide()
 
@@ -997,7 +1006,7 @@ def main_window():
     def mic_changed(*_):
         config["talk_mic"] = None if mic_box.get() == "System default" else mic_box.get()
         save()
-        if config.get("talk_always"):
+        if config.get("talk_always") and not pads.asleep:
             voice.set_always(False)
             voice.set_always(True, config["talk_mic"])
 
@@ -1008,7 +1017,7 @@ def main_window():
             voice.set_always(False)
         cf_voice.mic_test(config.get("talk_mic"), 3, lambda text: pads.out.put(("engine", text)))
         if config.get("talk_always"):
-            root.after(3600, lambda: voice.set_always(True, config.get("talk_mic")))
+            root.after(3600, lambda: voice.set_always(not pads.asleep, config.get("talk_mic")))
 
     ttk.Button(mic_right, style="Ghost.TButton", text="Test", command=test_mic).pack(side="right")
     mic_box.pack(side="right", padx=(0, 8))
@@ -1131,6 +1140,7 @@ def main_window():
     import cf_binds
     import cf_mirror
     import cf_hide
+    import cf_wowwatch
     pbk = make_page("back", "Back Buttons", "\uE7FC")
     en_var = tk.BooleanVar(value=config.get("enabled", True))
     if art.ok:
@@ -1269,7 +1279,7 @@ def main_window():
             vpad_changed()
 
     globals_box["vpad_stop"] = vpad_stop
-    if config.get("virtual_pad"):
+    if config.get("virtual_pad") and not (config.get("open_with_wow") and not cf_wowwatch.wow_running()):
         root.after(2500, vpad_start)  # (after the real pads are found, so the new one is ours)
     elif cf_hide.cli() and cf_hide.hidden_now():
         cf_hide.show_all()  # (left on by a crash: show the real controller again)
@@ -1414,12 +1424,55 @@ def main_window():
             status_var.set("Start with Windows works in the downloaded app (CFButtonsAndVoice.exe).")
         save()
 
+    wowopen_var = tk.BooleanVar(value=config.get("open_with_wow", False))
+
+    def wowopen_changed():
+        config["open_with_wow"] = bool(wowopen_var.get())
+        if config["open_with_wow"] and frozen and not autostart_var.get():
+            autostart_var.set(True)  # (it has to be running to see WoW start)
+        app_changed()
+        status_var.set("Open with WoW: %s." % ("On - it waits in the tray and wakes up when WoW runs"
+                                                if config["open_with_wow"] else "Off - always awake"))
+        wow_tick(force=True)
+
+    cf_ui.toggle_row(b, C, art, "Open with WoW", wowopen_var, wowopen_changed,
+                     "Starts with Windows in the tray and sleeps (mic, buttons and virtual controller off) "
+                     "until WoW is running. Wakes up when the game opens, sleeps again when it closes.")
     cf_ui.toggle_row(b, C, art, "Start with Windows", autostart_var, app_changed, "Opens hidden in the tray when you sign in")
     cf_ui.toggle_row(b, C, art, "Close to the tray", traymode_var, app_changed,
                      "The X hides the window and it keeps working. Quit from the tray icon.")
     label(pa, "Keep the app open while you play: minimised or in the tray is fine.", fg=C["dim"],
           font=("Segoe UI", 9)).pack(anchor="w", padx=28, pady=(12, 0))
     tk.Frame(pa, bg=C["bg"], height=int(18 * S)).pack(fill="x")
+
+    wow_box = {"awake": None}
+
+    def wow_tick(force=False):
+        """(Open with WoW) every 2 s: sleep without the game, wake with it."""
+        awake = not config.get("open_with_wow") or cf_wowwatch.wow_running()
+        was, wow_box["awake"] = wow_box["awake"], awake
+        if awake == was:
+            return
+        pads.asleep = not awake
+        if awake:
+            if was is None:
+                return  # (starting awake: the mic and virtual controller start as usual)
+            core.note("awake: %s" % ("WoW is running" if config.get("open_with_wow") else "Open with WoW off"))
+            if config.get("talk_always"):
+                voice.set_always(True, config.get("talk_mic"))
+            if config.get("virtual_pad") and not mirror.on():
+                root.after(1500, lambda: None if pads.asleep or mirror.on() else vpad_start())
+            engine_var.set(globals_box.get("engine_text") or "Speech engine: ready")
+            globals_box["engine_dot"].configure(fg=C["grn"])
+        else:
+            core.note("asleep: waiting for WoW")
+            voice.set_always(False)
+            if mirror.on():
+                vpad_stop()
+            engine_var.set("Asleep: waiting for WoW to start")
+            globals_box["engine_dot"].configure(fg=C["dim"])
+
+    globals_box["wow_tick"] = wow_tick
 
     def show_back(_show=True):
         show_page("back")
@@ -1764,7 +1817,7 @@ def main_window():
     voice.set_words(config.get("wow_words", True), config.get("custom_words", []))
     voice.set_language(config.get("talk_language", "en"), config.get("talk_translate"))
     voice.load(core.engine_to_load(config))
-    if config.get("talk_always"):
+    if config.get("talk_always") and not (config.get("open_with_wow") and not cf_wowwatch.wow_running()):
         voice.set_always(True, config.get("talk_mic"))
     talk_label()
     globals_box["talk_label"] = talk_label
@@ -1819,6 +1872,9 @@ def main_window():
                     elif key:
                         press_var.set("Sent %s (long / double press)" % key)
                 elif msg[0] == "engine":
+                    globals_box["engine_text"] = msg[1]
+                    if pads.asleep:
+                        continue
                     engine_var.set(msg[1])
                     low = msg[1].lower()
                     globals_box["engine_dot"].configure(fg=C["grn"] if "ready" in low else
@@ -1849,6 +1905,8 @@ def main_window():
             if low and not globals_box.get("low_told"):
                 globals_box["low_told"] = True
                 status_var.set("Controller battery low: " + ", ".join(low))
+        if tick["n"] % 40 == 5:  # (every 2 s: Open with WoW)
+            globals_box["wow_tick"]()
         if tick["n"] % 100 == 0:  # (every 5 s: a stuck engine load is retried)
             voice.ensure_loaded(core.engine_to_load(config))
         root.after(50, poll)
