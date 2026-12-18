@@ -37,6 +37,8 @@ class Pads(threading.Thread):
         self.send = send
         self.voice = None  # set by the window (cf_voice.Voice)
         self.pending_send = None  # a line waiting its grace period before Enter
+        self.waiting = core.WaitingLine()  # a line left in chat: the next talk press sends it
+        self.chat_keys_from = None  # (the waiting line whose Enter / Escape presses are being read)
         self.talking = None  # (guid, button, entry) of the talk button held
         self.cancel_until = 0
         self.keys_held = set()  # (keyboard keys held, for keyboard talk buttons)
@@ -100,6 +102,7 @@ class Pads(threading.Thread):
         if sys.platform != "win32":
             return
         import ctypes
+        self.watch_chat_keys(ctypes.windll.user32)
         learning = self.learning in ("talk", "button", "wizard")
         if self.hook is None:
             import cf_keyhook
@@ -171,6 +174,18 @@ class Pads(threading.Thread):
                 talk = self.talking[2]
                 self.talking = None
                 self.talk(config, False, talk.get("channel", "default"))
+
+    def watch_chat_keys(self, user32):
+        """While a line waits in chat: Enter or Escape pressed by hand means it's sent or gone."""
+        at = self.waiting.at
+        if at is None:
+            return
+        # (bit 1: pressed since the last look, so a quick tap isn't missed)
+        pressed = [user32.GetAsyncKeyState(vk) & 0x8001 for vk in (0x0D, 0x1B)]
+        if self.chat_keys_from != at:
+            self.chat_keys_from = at  # (the first look only forgets older presses, our own Enter too)
+        elif any(pressed):
+            self.waiting.clear()
 
     def handle(self, pygame, sdl_controller, event):
         if event.type == pygame.JOYDEVICEADDED:
@@ -273,6 +288,8 @@ class Pads(threading.Thread):
             if talk:
                 self.talk(config, down, talk.get("channel", "default"))
                 return
+            if down and dev["by_index"].get(button) in ("a", "b"):
+                self.waiting.clear()  # (sent or closed by hand)
             # (3.11) a back button acting as LT / RT / LT + LB ... on the virtual controller
             if self.mirror is not None and self.mirror.on():
                 import cf_binds
@@ -310,10 +327,22 @@ class Pads(threading.Thread):
             if config.get("talk_wow_only") and not wow_in_front():
                 # (3.10, mottigejean: it typed into Discord) only WoW gets the words
                 core.note("talk button down: WoW isn't in front (%s) - nothing done" % front_title())
-                self.out.put(("overlay", "(WoW isn't in front - nothing typed)"))
+                self.out.put(("overlay", "(Not typed: WoW isn't in front. To allow other windows, turn off Only type into WoW)"))
                 self.blocked_press = True
                 return
             self.blocked_press = False
+            if self.waiting.take():
+                # (the line left in chat: this press only sends it - no microphone, no Escape)
+                core.note("talk button down: sending the line waiting in chat")
+                self.send("ENTER", None)
+                if config.get("talk_close", False):
+                    time.sleep(0.12)
+                    self.send("ESCAPE", None)
+                if config.get("talk_sounds", True):
+                    cf_voice.beep("done")
+                self.out.put(("overlay", "(sent)"))
+                self.blocked_press = True
+                return
             started = self.voice.start(config.get("talk_mic"))
             core.note("talk button down (channel %s): microphone %s, open chat %s"
                       % (channel, "on" if started else "DID NOT START", open_chat))
@@ -338,7 +367,7 @@ class Pads(threading.Thread):
             line = cf_text.write_line(line, how, digits, swaps, out_lang) if line else None
             if line and config.get("talk_wow_only") and not wow_in_front():
                 core.note("heard %r but WoW isn't in front any more (%s): not typed" % (text, front_title()))
-                self.out.put(("overlay", "(WoW isn't in front - not typed)"))
+                self.out.put(("overlay", "(Not typed: WoW isn't in front. To allow other windows, turn off Only type into WoW)"))
                 return
             core.note("heard %r -> typing %r (send it: %s)" % (text, line, config.get("talk_send", False)))
             if line:
@@ -364,9 +393,12 @@ class Pads(threading.Thread):
                     timer.start()
                     return
                 self.send("TYPE", (line, config.get("talk_send", False), config.get("talk_close", False)))
+                waits = open_chat and not config.get("talk_send", False)
+                if waits:
+                    self.waiting.put()
                 if config.get("talk_sounds", True):
                     cf_voice.beep("done")
-                self.out.put(("overlay", line))
+                self.out.put(("overlay", line + "   (press again to send)" if waits else line))
             else:
                 if open_chat:
                     self.send("ESCAPE", None)
@@ -1036,8 +1068,8 @@ def main_window():
     pc = make_page("chat", "Chat", "\uE8BD")
     b = group(pc, "Sending")
     toggles(b, [("Open chat when I press", open_var, None),
-                ("Send when I let go", send_var, "Off: the line waits in chat until you send it"),
-                ("Close chat after sending", close_var, None),
+                ("Send when I let go", send_var, "Off: the line waits in chat. Press your talk button again to send it"),
+                ("Close chat after sending", close_var, "Only if your chat stays open: otherwise it opens the game menu"),
                 ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing")])
     _, right = cf_ui.row(b, C, "Wait before sending", "Time to say \"cancel\" before it's sent")
     grace_box = ttk.Combobox(right, values=["0 s", "0.25 s", "0.5 s", "0.75 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"], state="readonly", width=7)

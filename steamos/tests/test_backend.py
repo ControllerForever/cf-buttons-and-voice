@@ -86,5 +86,50 @@ class Feedback310(unittest.TestCase):
         self.assertFalse(svc.newer("v3.9", "3.10"))
         self.assertFalse(svc.newer("", "3.10"))
 
+
+class PressAgainToSend(unittest.TestCase):
+    def service(self, words):
+        s = svc.Service.__new__(svc.Service)
+        s.cfg = dict(svc.DEFAULTS, enabled=True, buttons=[{"combo": ["L4"]}], sounds=False, wow_only=False)
+        s.capture = s.talking = s.pending = None
+        s.cancel_until, s.waiting = 0, svc.core.WaitingLine()
+        s.combos = [d.Combo(["L4"])]
+        s.jobs, s.starts = [], 0
+
+        class Voice:
+            def start(self, mic):
+                s.starts += 1
+                return True
+
+            def stop(self, done):
+                done(words.pop(0))
+
+        s.voice = Voice()
+        s.do = lambda *jobs: s.jobs.extend(a[0] if k == "keys" else k for k, a in jobs if k != "sleep")
+        s.show = s.set_state = lambda *a: None
+        return s
+
+    def tap(self, s, button="L4"):
+        s.on_held({button})
+        s.on_held(set())
+
+    def test_second_press_sends(self):
+        s = self.service(["hello", "again"])
+        self.tap(s)
+        self.assertEqual(s.jobs, ["enter", "paste"])
+        self.tap(s)
+        self.assertEqual(s.jobs, ["enter", "paste", "enter"])
+        self.assertEqual(s.starts, 1)
+        self.tap(s)
+        self.assertEqual(s.jobs[3:], ["enter", "paste"])
+
+    def test_sent_by_hand(self):
+        s = self.service(["hello", "again"])
+        self.tap(s)
+        self.tap(s, "A")
+        self.tap(s)
+        self.assertEqual(s.starts, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

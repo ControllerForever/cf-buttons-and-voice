@@ -362,5 +362,91 @@ class OpenWithWow311(unittest.TestCase):
         self.assertTrue(any(n.lower() == "python.exe" for n in names) or len(names) > 10)
 
 
+class PressAgainToSend(unittest.TestCase):
+    """(12-18, #cf-voice) a line waiting in chat: the next talk press sends it, and no Escape (game menu)"""
+
+    def pads(self, words, **settings):
+        import cf_backbuttons as app
+        import cf_voice
+        sent = []
+
+        class Voice:
+            starts = 0
+
+            def start(self, mic):
+                self.starts += 1
+                return True
+
+            def stop(self, done):
+                done(words.pop(0))
+
+        config = dict({"talk_open_chat": True, "talk_send": False, "talk_sounds": False}, **settings)
+        p = app.Pads(config, lambda key, arg: sent.append(key))
+        p.voice = Voice()
+        return p, config, sent
+
+    def tap(self, p, config):
+        p.talk(config, True)
+        p.talk(config, False)
+
+    def test_second_press_sends(self):
+        p, c, sent = self.pads(["hello", "again"])
+        self.tap(p, c)
+        self.assertEqual(sent, ["ENTER", "TYPE"])
+        self.tap(p, c)
+        self.assertEqual(sent, ["ENTER", "TYPE", "ENTER"], "sent, and nothing else pressed")
+        self.assertEqual(p.voice.starts, 1, "the mic stays off for that press")
+        self.tap(p, c)
+        self.assertEqual(sent[3:], ["ENTER", "TYPE"], "the third press talks again")
+
+    def test_nothing_heard_still_closes(self):
+        p, c, sent = self.pads([""])
+        self.tap(p, c)
+        self.assertEqual(sent, ["ENTER", "ESCAPE"])
+        self.assertFalse(p.waiting.waiting())
+
+    def test_sent_by_hand(self):
+        for name in ("a", "b"):
+            p, c, sent = self.pads(["hello", "again"])
+            self.tap(p, c)
+            p.press({"guid": "g", "name": "pad", "by_index": {0: name}}, 0, True)
+            self.assertFalse(p.waiting.waiting(), name)
+
+    def test_keyboard_by_hand(self):
+        state = {0x0D: 1, 0x1B: 0}
+
+        class User32:
+            def GetAsyncKeyState(self, vk):
+                return state[vk]
+
+        p, c, sent = self.pads(["hello"])
+        self.tap(p, c)
+        p.watch_chat_keys(User32())
+        self.assertTrue(p.waiting.waiting(), "an Enter from before the line doesn't count")
+        state[0x0D] = 0
+        p.watch_chat_keys(User32())
+        self.assertTrue(p.waiting.waiting())
+        state[0x1B] = 1
+        p.watch_chat_keys(User32())
+        self.assertFalse(p.waiting.waiting())
+
+    def test_forgotten_after_a_while(self):
+        import cf_backbuttons_core as core
+        t = [0]
+        w = core.WaitingLine(lambda: t[0])
+        self.assertFalse(w.take())
+        w.put()
+        t[0] = 29
+        self.assertTrue(w.waiting())
+        t[0] = 31
+        self.assertFalse(w.take())
+
+    def test_not_with_send_or_own_chat(self):
+        for extra in ({"talk_send": True, "talk_grace": 0}, {"talk_open_chat": False}):
+            p, c, sent = self.pads(["hello"], **extra)
+            self.tap(p, c)
+            self.assertFalse(p.waiting.waiting(), extra)
+
+
 if __name__ == "__main__":
     unittest.main()

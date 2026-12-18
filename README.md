@@ -34,8 +34,8 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 
 **Switches**
 - **Open chat when I press it** - on.
-- **Send it when I let go** - on for quick chat; off if you like to check the line and press Enter yourself.
-- **Close chat after sending** - on, so the controller goes straight back to playing.
+- **Send it when I let go** - on for quick chat; off if you like to check the line first: press your talk button again (or Enter) to send it.
+- **Close chat after sending** - off. Only turn it on if your chat box stays open after a line is sent; otherwise it opens the game menu.
 - **Always listening** - on with a wired or USB headset (catches your first word); off with Bluetooth.
 - **Show the words on screen** - shows what it heard near the bottom (WoW must be windowed or borderless).
 - **WoW words** - on. Add your characters, guild and friends under **My words**.

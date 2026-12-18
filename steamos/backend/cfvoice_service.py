@@ -70,6 +70,7 @@ class Service:
         self.capture = None      # (index or None for a new one, best set) while learning a button
         self.pending = None      # a line waiting its "Wait before sending"
         self.cancel_until = 0
+        self.waiting = core.WaitingLine()  # a line left in chat: the next talk press sends it
         self.announce = None     # a language just picked: greet it once it's ready
         self.typer = queue.Queue()
         self.update = None       # {"latest": "3.11"} when GitHub has a newer version
@@ -245,6 +246,8 @@ class Service:
             if downs:
                 i = max(downs, key=lambda k: len(self.combos[k].buttons))
                 self.press(i)
+            elif held & {"A", "B"}:
+                self.waiting.clear()  # (sent or closed by hand)
         elif edges[self.talking[0]] == "up":
             self.release()
 
@@ -264,8 +267,18 @@ class Service:
             import deck_inject
             if not deck_inject.wow_in_front():
                 self.talking = (index, channel, False)
-                self.show("(WoW isn't in front - nothing typed)")
+                self.show("(Not typed: WoW isn't in front. To allow other windows, turn off Only type into WoW)")
                 return
+        if self.waiting.take():
+            # (the line left in chat: this press only sends it - no microphone, no Escape)
+            self.do(("keys", ("enter",)))
+            if cfg["close"]:
+                self.do(("sleep", 0.12), ("keys", ("escape",)))
+            if cfg["sounds"]:
+                self.cf_voice.beep("done")
+            self.show("(sent)")
+            self.talking = (index, channel, False)
+            return
         started = self.voice.start(cfg["mic"] or None)
         self.talking = (index, channel, started)
         if started:
@@ -296,7 +309,7 @@ class Service:
             if line and cfg.get("wow_only"):
                 import deck_inject
                 if not deck_inject.wow_in_front():
-                    self.show("(WoW isn't in front - not typed)")
+                    self.show("(Not typed: WoW isn't in front. To allow other windows, turn off Only type into WoW)")
                     self.set_state("ready", "WoW isn't in front: not typed")
                     return
             if not line:
@@ -332,9 +345,12 @@ class Service:
                     self.do(("keys", ("enter",)))
                     if cfg["close"]:
                         self.do(("sleep", 0.12), ("keys", ("escape",)))
+                waits = cfg["open_chat"] and not cfg["send"]
+                if waits:
+                    self.waiting.put()
                 if cfg["sounds"]:
                     self.cf_voice.beep("done")
-                self.show(line)
+                self.show(line + "   (press again to send)" if waits else line)
             self.set_state("ready", "Heard in %.2f s" % took)
 
         self.voice.stop(type_text)

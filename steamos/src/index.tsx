@@ -271,7 +271,7 @@ function Content() {
         <PanelSectionRow>
           <ToggleField
             label="Send it when I let go"
-            description="Off: the line waits in chat until you send it."
+            description="Off: the line waits in chat. Press your talk button again to send it."
             checked={!!cfg.send}
             onChange={(v) => change("send", v)}
           />
@@ -288,7 +288,7 @@ function Content() {
               />
             </PanelSectionRow>
             <PanelSectionRow>
-              <ToggleField label="Close chat after sending" checked={!!cfg.close} onChange={(v) => change("close", v)} />
+              <ToggleField label="Close chat after sending" description="Only if your chat stays open: otherwise it opens the game menu." checked={!!cfg.close} onChange={(v) => change("close", v)} />
             </PanelSectionRow>
           </>
         ) : null}

@@ -11,6 +11,7 @@ no macros, no repeats, no timing.
 import json
 import os
 import re
+import time
 
 # key name -> (virtual-key code, scan code) for SendInput
 KEYS = {
@@ -188,6 +189,32 @@ RANKING = {
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
 VERSION = "3.11.1"
+
+
+class WaitingLine:
+    """(12-18, 24ourcity / abigtoe) "Send when I let go" off: the line sits in
+    the open chat box, and the next talk press sends it. The app can't see
+    WoW's chat box, so a line counts as waiting for a short time only, and not
+    after A / B (pad) or Enter / Escape (keyboard) sent or closed it."""
+    KEEP = 30  # seconds
+
+    def __init__(self, now=time.monotonic):
+        self.now, self.at = now, None
+
+    def put(self):
+        self.at = self.now()
+
+    def clear(self):
+        self.at = None
+
+    def waiting(self):
+        return self.at is not None and self.now() - self.at < self.KEEP
+
+    def take(self):
+        """A line is waiting (and no longer is)."""
+        was = self.waiting()
+        self.at = None
+        return was
 
 
 def newer(latest, mine):
