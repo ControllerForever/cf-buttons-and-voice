@@ -111,17 +111,93 @@ class Switch(tk.Label):
             self.command()
 
 
+class Tip:
+    """(3.11 revamp) a hint that shows on hover instead of a grey line under every row."""
+
+    def __init__(self, widget, text, C):
+        self.w, self.text, self.C, self.win, self.job = widget, text, C, None, None
+        widget.bind("<Enter>", self.enter, add="+")
+        widget.bind("<Leave>", self.leave, add="+")
+        widget.bind("<ButtonPress>", self.leave, add="+")
+
+    def enter(self, _=None):
+        self.leave()
+        self.job = self.w.after(350, self.show)
+
+    def show(self):
+        self.job = None
+        try:
+            win = tk.Toplevel(self.w)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            tk.Label(win, text=self.text, bg=self.C["pan2"], fg=self.C["ink"], font=("Segoe UI", 9), padx=9, pady=6,
+                     wraplength=340, justify="left", highlightthickness=1,
+                     highlightbackground=self.C["line"]).pack()
+            win.update_idletasks()
+            x = min(self.w.winfo_rootx(), self.w.winfo_screenwidth() - win.winfo_reqwidth() - 8)
+            win.geometry("+%d+%d" % (x, self.w.winfo_rooty() + self.w.winfo_height() + 4))
+            self.win = win
+        except tk.TclError:
+            pass
+
+    def leave(self, _=None):
+        if self.job:
+            self.w.after_cancel(self.job)
+            self.job = None
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except tk.TclError:
+                pass
+            self.win = None
+
+
+def tip(widget, text, C):
+    return Tip(widget, text, C)
+
+
+def icon_button(parent, glyph, command, C, hover=None, hint=None):
+    """A small flat icon (Segoe MDL2 Assets) that acts as a button."""
+    w = tk.Label(parent, text=glyph, font=("Segoe MDL2 Assets", 10), fg=C["dim"], bg=parent["bg"], cursor="hand2",
+                 padx=6, pady=2)
+    w.bind("<Button-1>", lambda e: command())
+    w.bind("<Enter>", lambda e: w.configure(fg=hover or C["ink"]))
+    w.bind("<Leave>", lambda e: w.configure(fg=C["dim"]))
+    if hint:
+        Tip(w, hint, C)
+    return w
+
+
+def clear(card):
+    """Empty a card before its rows are drawn again."""
+    for w in card.winfo_children():
+        w.destroy()
+    card._cf_rows = 0
+
+
 def row(parent, C, title, sub=None):
-    """A settings row: name (and a grey hint) on the left; returns (frame, right side)."""
-    f = tk.Frame(parent, bg=parent["bg"])
-    f.pack(fill="x", pady=3)
-    left = tk.Frame(f, bg=parent["bg"])
+    """A settings row inside a card: name (and a hover hint) on the left; returns (frame, right side).
+    Rows after the first get a thin divider. frame.title / .line / .left give the parts."""
+    bg = parent["bg"]
+    if getattr(parent, "_cf_rows", 0):
+        tk.Frame(parent, bg=C["line"], height=1).pack(fill="x", padx=14)
+    parent._cf_rows = getattr(parent, "_cf_rows", 0) + 1
+    f = tk.Frame(parent, bg=bg)
+    f.pack(fill="x", padx=14, pady=7)
+    left = tk.Frame(f, bg=bg)
     left.pack(side="left", fill="x", expand=True)
-    tk.Label(left, text=title, fg=C["ink"], bg=parent["bg"], font=("Segoe UI", 10), anchor="w").pack(anchor="w")
+    line = tk.Frame(left, bg=bg)
+    line.pack(anchor="w")
+    t = tk.Label(line, text=title, fg=C["ink"], bg=bg, font=("Segoe UI", 10), anchor="w")
+    t.pack(side="left")
     if sub:
-        tk.Label(left, text=sub, fg=C["dim"], bg=parent["bg"], font=("Segoe UI", 9), anchor="w").pack(anchor="w")
-    right = tk.Frame(f, bg=parent["bg"])
+        i = tk.Label(line, text="\u24d8", fg=C["dim"], bg=bg, font=("Segoe UI", 9))
+        i.pack(side="left", padx=(6, 0))
+        Tip(i, sub, C)
+        Tip(t, sub, C)
+    right = tk.Frame(f, bg=bg)
     right.pack(side="right")
+    f.title, f.line, f.left = t, line, left
     return f, right
 
 
@@ -133,7 +209,7 @@ def toggle_row(parent, C, art, title, var, command, sub=None):
         from tkinter import ttk
         ttk.Checkbutton(right, variable=var, command=command).pack(side="right")
     # (clicking the words flips it too)
-    for w in f.winfo_children()[0].winfo_children():
+    for w in (f, f.left, f.title):
         w.configure(cursor="hand2")
         w.bind("<Button-1>", lambda e: (var.set(not var.get()), command and command()))
     return f

@@ -624,6 +624,7 @@ def load_config(path=None):
             "close_to_tray": data.get("close_to_tray") is True,
             "virtual_pad": data.get("virtual_pad") is True,
             "show_gyro": data.get("show_gyro") is True,
+            "ui_page": data.get("ui_page") if data.get("ui_page") in ("voice", "chat", "back", "gyro", "app") else "voice",
             "gyro_mode": data.get("gyro_mode") if data.get("gyro_mode") in ("off", "always", "rt", "lt", "button", "toggle") else "off",
             "gyro_button": _clean_gyro_button(data.get("gyro_button")),
             "gyro_speed": _num(data.get("gyro_speed"), 0.5, 100, 16),

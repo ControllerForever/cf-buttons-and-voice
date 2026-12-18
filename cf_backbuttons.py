@@ -521,60 +521,29 @@ def main_window():
 
     root = tk.Tk()
     root.title("%s %s" % (APP_NAME, VERSION))
-    root.minsize(560, 420)
     pad = {"padx": 10, "pady": 4}
     C = apply_theme(root, ttk)
     import cf_ui
     art = cf_ui.Art(root, C)
     cf_ui.style_buttons(ttk.Style(root), art, C)
+    S = art.s if art.ok else cf_ui.ui_scale(root)
+    root.minsize(int(700 * S), int(460 * S))
+    # (3.11 revamp, owner: "the scroll wheel" - a closed drop-down changed its value under the wheel)
+    root.unbind_class("TCombobox", "<MouseWheel>")
     globals_box = {}
-    # (12-16, Italian in #cf-voice: "no scroll bar in that app") the page
-    # scrolls: a canvas holds it, the bar shows only when it doesn't fit.
     st_ = ttk.Style(root)
-    st_.configure("CF.Vertical.TScrollbar", background=C["line"], troughcolor=C["bg"], bordercolor=C["bg"],
-                  lightcolor=C["line"], darkcolor=C["line"], arrowcolor=C["mut"], gripcount=0, arrowsize=12)
-    st_.map("CF.Vertical.TScrollbar", background=[("active", C["dim"])])
-    scroll_canvas = tk.Canvas(root, bg=C["bg"], highlightthickness=0, bd=0)
-    scroll_bar = ttk.Scrollbar(root, orient="vertical", command=scroll_canvas.yview, style="CF.Vertical.TScrollbar")
-    scroll_canvas.configure(yscrollcommand=scroll_bar.set)
-    scroll_canvas.pack(side="left", fill="both", expand=True)
-    page = tk.Frame(scroll_canvas, bg=C["bg"])
-    page_item = scroll_canvas.create_window(0, 0, window=page, anchor="nw")
-    scroll_box = {"fit": None}
-
-    def page_fits(_=None):
-        scroll_canvas.configure(scrollregion=(0, 0, page.winfo_reqwidth(), page.winfo_reqheight()))
-        fits = page.winfo_reqheight() <= scroll_canvas.winfo_height() + 1
-        if fits != scroll_box["fit"]:
-            scroll_box["fit"] = fits
-            if fits:
-                scroll_bar.pack_forget()
-                scroll_canvas.yview_moveto(0)
-            else:
-                scroll_bar.pack(side="right", fill="y", before=scroll_canvas)
-
-    def canvas_sized(e):
-        scroll_canvas.itemconfigure(page_item, width=e.width)
-        page_fits()
-
-    page.bind("<Configure>", page_fits)
-    scroll_canvas.bind("<Configure>", canvas_sized)
-
-    def wheel(e):
-        w = root.winfo_containing(e.x_root, e.y_root)
-        while w is not None and w is not scroll_canvas:
-            if isinstance(w, ttk.Treeview) or w is root:
-                return
-            w = w.master
-        if w is scroll_canvas and not scroll_box["fit"]:
-            scroll_canvas.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units")
-
-    root.bind_all("<MouseWheel>", wheel, add="+")
+    # (a slim bar, no arrows: clam's arrowsize is the bar's thickness)
+    st_.layout("CF.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+        ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nsew"})]})])
+    st_.configure("CF.Vertical.TScrollbar", background="#3a4558", troughcolor=C["bg"], bordercolor=C["bg"],
+                  lightcolor="#3a4558", darkcolor="#3a4558", gripcount=0, arrowsize=int(7 * S))
+    st_.map("CF.Vertical.TScrollbar", background=[("active", C["dim"])], lightcolor=[("active", C["dim"])],
+            darkcolor=[("active", C["dim"])])
     status_var = tk.StringVar(value="")
     on_var = tk.StringVar()
     learn_box = {"win": None, "deadline": 0}
     devices_var = tk.StringVar(value="Looking for controllers...")
-    press_var = tk.StringVar(value="Last press: -")
+    press_var = tk.StringVar(value="")
     engine_var = tk.StringVar(value="Speech engine: not loaded")
     heard_var = tk.StringVar(value="")
 
@@ -582,30 +551,197 @@ def main_window():
         return tk.Label(parent, text=text, textvariable=var, fg=fg or C["ink"], bg=parent["bg"],
                         font=font or ("Segoe UI", 10), justify="left", **kw)
 
-    def section(parent, title):
-        """A small gold heading with a thin line - groups settings without boxes."""
+    # ---- 3.11 revamp (owner: "very word busy and very ugly, scrolling doesn't feel good"):
+    # a sidebar of short pages instead of one long one; hints on hover; messages in one line at the bottom.
+    side = tk.Frame(root, bg=C["pan"], width=int(190 * S))
+    side.pack(side="left", fill="y")
+    side.pack_propagate(False)
+    tk.Frame(root, bg=C["line"], width=1).pack(side="left", fill="y")
+    main = tk.Frame(root, bg=C["bg"])
+    main.pack(side="left", fill="both", expand=True)
+
+    brand = tk.Frame(side, bg=C["pan"])
+    brand.pack(fill="x", padx=18, pady=(20, 18))
+    label(brand, "CONTROLLER FOREVER", fg=C["gold"], font=("Segoe UI Semibold", 8)).pack(anchor="w")
+    label(brand, "Buttons & Voice", font=("Georgia", 13, "bold")).pack(anchor="w")
+    label(brand, "Version %s" % VERSION, fg=C["dim"], font=("Segoe UI", 9)).pack(anchor="w")
+    battery_var = tk.StringVar(value="")  # (3.11: controller battery)
+    label(side, var=battery_var, fg=C["dim"], font=("Segoe UI", 9), wraplength=int(160 * S)).pack(
+        side="bottom", anchor="w", padx=18, pady=16)
+
+    # top: the speech engine's state and the last line heard
+    top = tk.Frame(main, bg=C["bg"])
+    top.pack(fill="x", padx=26, pady=(16, 0))
+    dot = tk.Label(top, text="\u25cf", fg=C["mut"], bg=C["bg"], font=("Segoe UI", 10))
+    dot.pack(side="left")
+    label(top, var=engine_var, fg=C["mut"], font=("Segoe UI", 9)).pack(side="left", padx=(4, 0))
+    globals_box["engine_dot"] = dot
+    heard_lab = label(main, var=heard_var, fg=C["blue"], font=("Segoe UI Semibold", 10), anchor="w")
+
+    def heard_shown(*_):
+        if heard_var.get():
+            heard_lab.pack(fill="x", padx=26, pady=(4, 0), after=top)
+        else:
+            heard_lab.pack_forget()
+
+    heard_var.trace_add("write", heard_shown)
+
+    # bottom: one message line (it clears itself after a while)
+    foot = tk.Frame(main, bg=C["pan"])
+    tk.Frame(foot, bg=C["line"], height=1).pack(fill="x")
+    status_lab = label(foot, var=status_var, fg=C["grn"])
+    status_lab.pack(anchor="w", padx=26, pady=9)
+    holder = tk.Frame(main, bg=C["bg"])
+    holder.pack(fill="both", expand=True, pady=(10, 0))
+    stat_t = {"t": 0}
+
+    def status_shown(*_):
+        stat_t["t"] = time.time()
+        if status_var.get():
+            foot.pack(side="bottom", fill="x", before=holder)
+        else:
+            foot.pack_forget()
+
+    status_var.trace_add("write", status_shown)
+
+    def wraps(e):
+        w = max(200, e.width - int(60 * S))
+        heard_lab.configure(wraplength=w)
+        status_lab.configure(wraplength=w)
+
+    main.bind("<Configure>", wraps, add="+")
+
+    pages, nav, cur = {}, {}, {"k": None}
+
+    def paint_nav(hover=None):
+        for k, (it, bar_, ic, tx) in nav.items():
+            on = k == cur["k"]
+            bg = C["pan2"] if on or k == hover else C["pan"]
+            for w in (it, ic, tx):
+                w.configure(bg=bg)
+            bar_.configure(bg=C["gold"] if on else bg)
+            ic.configure(fg=C["gold"] if on else C["mut"])
+            tx.configure(fg=C["ink"] if on else C["mut"], font=("Segoe UI Semibold" if on else "Segoe UI", 10))
+
+    def show_page(key):
+        if key not in pages or key == cur["k"]:
+            return
+        for pg in pages.values():
+            pg["outer"].pack_forget()
+        pages[key]["outer"].pack(fill="both", expand=True)
+        cur["k"] = key
+        paint_nav()
+        if config.get("ui_page") != key:
+            config["ui_page"] = key
+            core.save_config(config)
+
+    def make_page(key, title, icon):
+        """A page: a heading, its own smooth-scrolling area, and a sidebar entry."""
+        outer = tk.Frame(holder, bg=C["bg"])
+        cv = tk.Canvas(outer, bg=C["bg"], highlightthickness=0, bd=0, yscrollincrement=1)
+        sb = ttk.Scrollbar(outer, orient="vertical", command=cv.yview, style="CF.Vertical.TScrollbar")
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(cv, bg=C["bg"])
+        item = cv.create_window(0, 0, window=inner, anchor="nw")
+        pg = {"outer": outer, "cv": cv, "inner": inner, "fit": None, "goal": 0.0, "moving": False}
+
+        def fits(_=None):
+            h = inner.winfo_reqheight()
+            cv.configure(scrollregion=(0, 0, inner.winfo_reqwidth(), h))
+            ok = h <= cv.winfo_height() + 1
+            if ok != pg["fit"]:
+                pg["fit"] = ok
+                if ok:
+                    sb.pack_forget()
+                    cv.yview_moveto(0)
+                    pg["goal"] = 0.0
+                else:
+                    sb.pack(side="right", fill="y", padx=(0, 3), pady=3, before=cv)
+
+        inner.bind("<Configure>", fits)
+        cv.bind("<Configure>", lambda e: (cv.itemconfigure(item, width=e.width), fits()))
+        pages[key] = pg
+        it = tk.Frame(side, bg=C["pan"], cursor="hand2")
+        it.pack(fill="x", pady=1)
+        bar_ = tk.Frame(it, bg=C["pan"], width=3)
+        bar_.pack(side="left", fill="y")
+        ic = tk.Label(it, text=icon, font=("Segoe MDL2 Assets", 12), bg=C["pan"], width=2, cursor="hand2")
+        ic.pack(side="left", padx=(14, 8), pady=10)
+        tx = tk.Label(it, text=title, bg=C["pan"], anchor="w", cursor="hand2")
+        tx.pack(side="left", fill="x")
+        nav[key] = (it, bar_, ic, tx)
+        for w in (it, ic, tx):
+            w.bind("<Button-1>", lambda e, k=key: show_page(k))
+            w.bind("<Enter>", lambda e, k=key: paint_nav(k))
+            w.bind("<Leave>", lambda e: paint_nav())
+        hd = tk.Frame(inner, bg=C["bg"])
+        hd.pack(fill="x", padx=26, pady=(4, 2))
+        label(hd, title, font=("Segoe UI Semibold", 17)).pack(side="left")
+        pg["head"] = hd
+        return inner
+
+    def glide(pg):
+        """Ease toward the wheel's goal (about 120 steps a second) instead of jumping."""
+        cv = pg["cv"]
+        total = max(1, pg["inner"].winfo_reqheight())
+        now = cv.canvasy(0)
+        d = pg["goal"] - now
+        if abs(d) < 1:
+            cv.yview_moveto(pg["goal"] / total)
+            pg["moving"] = False
+            return
+        step = d * 0.22
+        if abs(step) < 1:
+            step = 1 if d > 0 else -1
+        cv.yview_moveto((now + step) / total)
+        root.after(8, lambda: glide(pg))
+
+    def wheel(e):
+        pg = pages.get(cur["k"])
+        if not pg or pg["fit"]:
+            return
+        w = root.winfo_containing(e.x_root, e.y_root)
+        while w is not None and w is not pg["cv"]:
+            if w is root:
+                return
+            w = w.master
+        if w is None:
+            return
+        cv = pg["cv"]
+        room = max(0, pg["inner"].winfo_reqheight() - cv.winfo_height())
+        start = pg["goal"] if pg["moving"] else cv.canvasy(0)
+        pg["goal"] = max(0.0, min(room, start - e.delta / 120.0 * 70 * S))
+        if not pg["moving"]:
+            pg["moving"] = True
+            glide(pg)
+
+    root.bind_all("<MouseWheel>", wheel, add="+")
+
+    def group(parent, title=None):
+        """A gold heading and a card to hold rows."""
+        if title:
+            label(parent, title.upper(), fg=C["gold"], font=("Segoe UI Semibold", 9)).pack(
+                anchor="w", padx=28, pady=(16, 6))
+        edge = tk.Frame(parent, bg=C["line"])
+        edge.pack(fill="x", padx=26)
+        card_ = tk.Frame(edge, bg=C["pan"])
+        card_.pack(fill="x", padx=1, pady=1)
+        return card_
+
+    def buttons_row(parent):
         f = tk.Frame(parent, bg=parent["bg"])
-        f.pack(fill="x", padx=18, pady=(12, 2))
-        label(f, title.upper(), fg=C["gold"], font=("Segoe UI Semibold", 9)).pack(side="left")
-        tk.Frame(f, bg=C["line"], height=1).pack(side="left", fill="x", expand=True, padx=(8, 0), pady=(2, 0))
+        f.pack(fill="x", padx=26, pady=(10, 0))
         return f
 
-    def body(parent):
-        f = tk.Frame(parent, bg=parent["bg"])
-        f.pack(fill="x", padx=18, pady=2)
-        return f
-
-    # ---- header: title + engine state
-    head = tk.Frame(page, bg=C["bg"])
-    head.pack(fill="x", padx=18, pady=(14, 4))
-    label(head, "CONTROLLER FOREVER", fg=C["gold"], font=("Segoe UI Semibold", 8)).pack(anchor="w")
-    label(head, "Voice Chat", font=("Georgia", 19, "bold")).pack(anchor="w")
-    label(head, "Hold a talk button, speak, let go - your words go into WoW chat.", fg=C["mut"]).pack(anchor="w")
+    def chip(parent, text, hot=False):
+        return tk.Label(parent, text=text, fg=C["bg"] if hot else C["ink"], bg=C["gold"] if hot else C["pan2"],
+                        font=("Segoe UI Semibold", 9), padx=8, pady=1)
 
     # ---- update bar (3.11, owner 12-17): shows only when GitHub has a newer version
     import cf_update
     upd = {"info": None, "busy": False, "msg": None, "shown": False}
-    upd_bar = tk.Frame(page, bg=C["pan"], highlightthickness=1, highlightbackground=C["gold"])
+    upd_bar = tk.Frame(main, bg=C["pan"], highlightthickness=1, highlightbackground=C["gold"])
     upd_var = tk.StringVar(value="")
     label(upd_bar, var=upd_var, fg=C["ink"], font=("Segoe UI Semibold", 10)).pack(side="left", padx=(10, 6), pady=6)
     upd_btn = ttk.Button(upd_bar, style="Accent.TButton", text="Update", command=lambda: start_update())
@@ -619,7 +755,7 @@ def main_window():
         upd_btn.configure(text="Update to %s" % info["latest"] if cf_update.can_self_update() else "Open download page",
                           state="normal")
         if not upd["shown"]:
-            upd_bar.pack(fill="x", padx=18, pady=(6, 0), after=head)
+            upd_bar.pack(fill="x", padx=26, pady=(10, 0), after=top)
             upd["shown"] = True
 
     def check_loop():
@@ -683,35 +819,23 @@ def main_window():
     threading.Thread(target=check_loop, daemon=True).start()
     root.after(300, update_tick)
 
-    # ---- last heard: a strip like the one in game
-    strip = tk.Frame(page, bg=C["pan"], highlightthickness=1, highlightbackground=C["line"])
-    strip.pack(fill="x", padx=18, pady=(8, 0))
-    dot = tk.Label(strip, text="\u25cf", fg=C["mut"], bg=C["pan"], font=("Segoe UI", 10))
-    dot.pack(side="left", padx=(10, 4), pady=6)
-    label(strip, var=engine_var, fg=C["mut"]).pack(side="left", pady=6)
-    battery_var = tk.StringVar(value="")  # (3.11: controller battery)
-    label(strip, var=battery_var, fg=C["mut"]).pack(side="right", padx=10, pady=6)
-    heard_row = tk.Frame(page, bg=C["bg"])
-    heard_row.pack(fill="x", padx=18)
-    label(heard_row, var=heard_var, fg=C["blue"], font=("Segoe UI Semibold", 10), wraplength=520).pack(anchor="w", pady=(4, 0))
-    globals_box["engine_dot"] = dot
-
-    # ---- talk buttons
+    # ================= VOICE =================
     import cf_voice
-    voice_frame = page
-    s = section(page, "Talk buttons")
-    b = body(page)
-    talks_tree = ttk.Treeview(b, columns=("button", "channel", "device"), show="headings", height=3)
-    for col, title, width in (("button", "Button", 120), ("channel", "Speaks to", 140), ("device", "Controller", 220)):
-        talks_tree.heading(col, text=title)
-        talks_tree.column(col, width=width, anchor="w")
-    talks_tree.pack(fill="x")
+    pv = make_page("voice", "Voice", "\uE720")
+    talks_box = group(pv, "Talk buttons")
 
     def talk_label():
-        talks_tree.delete(*talks_tree.get_children())
-        for i, t in enumerate(config.get("talks", [])):
-            talks_tree.insert("", "end", iid=str(i), values=(t["label"], core.CHANNEL_LABEL.get(t["channel"], t["channel"]), t["device"]))
-        talks_tree.configure(height=max(2, min(5, len(config.get("talks", [])))))
+        cf_ui.clear(talks_box)
+        talks = config.get("talks", [])
+        if not talks:
+            label(talks_box, "None yet. Add one, hold it and speak.", fg=C["dim"]).pack(anchor="w", padx=14, pady=10)
+        for i, t in enumerate(talks):
+            f, right = cf_ui.row(talks_box, C, "")
+            chip(f.line, t["label"]).pack(side="left", before=f.title)
+            f.title.configure(text="\u2192  " + core.CHANNEL_LABEL.get(t["channel"], t["channel"]), fg=C["blue"])
+            f.title.pack_configure(padx=(10, 0))
+            label(f.line, t["device"], fg=C["dim"], font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
+            cf_ui.icon_button(right, "\uE711", lambda i=i: remove_talk(i), C, C["red"], "Remove").pack(side="right")
 
     def set_talk_button():
         # (10-20: an F key works too - a paddle iCUE sends as a key - so no
@@ -719,13 +843,11 @@ def main_window():
         pads.learn_armed = False
         pads.learning = "talk"
         learn_box["deadline"] = time.time() + 10
-        status_var.set("Press the button to talk with: a controller button or D-pad direction (hold LT or RT "
-                       "first for a trigger combination), or any keyboard key or mouse side button - 10 seconds...")
+        status_var.set("Press a controller button (hold LT / RT first for a combo), a key or a mouse side button... (10 s)")
 
-    def remove_talk():
-        for iid in talks_tree.selection():
-            t = config["talks"][int(iid)]
-            core.remove_talk(config, t["guid"], t["button"], t.get("mods", "none"))
+    def remove_talk(i):
+        t = config["talks"][i]
+        core.remove_talk(config, t["guid"], t["button"], t.get("mods", "none"))
         save()
 
     def pick_channel(guid, device, button, label_, kind, mods="none"):
@@ -734,17 +856,15 @@ def main_window():
         win.configure(bg=C["bg"])
         win.transient(root)
         win.grab_set()
-        tk.Label(win, text="%s%s on %s" % (core.MODS_LABEL[mods], label_, device)).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
-        tk.Label(win, text="Speaks to:").grid(row=1, column=0, sticky="w", **pad)
+        tk.Label(win, text="%s%s on %s" % (core.MODS_LABEL[mods], label_, device),
+                 font=("Segoe UI Semibold", 10)).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
+        tk.Label(win, text="Speaks to").grid(row=1, column=0, sticky="w", **pad)
         box = ttk.Combobox(win, values=[lab for _, lab, _ in core.CHANNELS], state="readonly", width=14)
         box.set(core.CHANNELS[0][1])
         box.grid(row=1, column=1, sticky="w", **pad)
-        tk.Label(win, fg=C["mut"], wraplength=360, justify="left",
-                 text="Group (auto): raid / instance / party / say for the group you're in. Whisper target: the player "
-                      "you target, else the last one who whispered you (both need Controller Forever 3.9.35+). "
-                      "Or say the channel first: \"party ready\", \"group pull in ten\", \"whisper on my way\". "
-                      "\"Cancel\" throws the line away.").grid(
-            row=2, column=0, columnspan=2, sticky="w", **pad)
+        tk.Label(win, fg=C["dim"], wraplength=340, justify="left", font=("Segoe UI", 9),
+                 text="Tip: say the channel first to switch: \"party ready\", \"whisper on my way\". "
+                      "Say \"cancel\" to throw a line away.").grid(row=2, column=0, columnspan=2, sticky="w", **pad)
 
         def ok():
             key = "default"
@@ -754,29 +874,16 @@ def main_window():
             core.set_talk(config, guid, device, button, label_, key, mods)
             save()
             win.destroy()
-            status_var.set("Talk button: %s%s -> %s.%s" % (core.MODS_LABEL[mods], label_, core.CHANNEL_LABEL[key], (
-                " It still does its own job in WoW too - a button you don't use is best." if kind == "regular" else
-                " While this app is open, %s only talks: the game won't get it." % label_ if kind == "typing" else "")))
+            status_var.set("Talk button: %s%s \u2192 %s.%s" % (core.MODS_LABEL[mods], label_, core.CHANNEL_LABEL[key], (
+                " It still does its own job in WoW too." if kind == "regular" else
+                " WoW won't get %s while this app is open." % label_ if kind == "typing" else "")))
 
         ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=3, column=0, **pad)
-        ttk.Button(win, text="Cancel", command=win.destroy).grid(row=3, column=1, **pad)
+        ttk.Button(win, text="Cancel", style="Ghost.TButton", command=win.destroy).grid(row=3, column=1, **pad)
 
-    row = tk.Frame(b, bg=C["bg"])
-    row.pack(fill="x", pady=(6, 0))
-    ttk.Button(row, style="Accent.TButton", text="+ Add Talk Button", command=set_talk_button).pack(side="left")
-    ttk.Button(row, style="Ghost.TButton", text="Remove", command=remove_talk).pack(side="left", padx=6)
-    status_lab = label(b, var=status_var, fg=C["grn"], wraplength=520)
+    ttk.Button(buttons_row(pv), style="Accent.TButton", text="+ Add Talk Button", command=set_talk_button).pack(side="left")
 
-    def status_shown(*_):
-        # (only takes room when it has something to say)
-        if status_var.get():
-            status_lab.pack(anchor="w", pady=(4, 0))
-        else:
-            status_lab.pack_forget()
-
-    status_var.trace_add("write", status_shown)
-
-    # ---- options, grouped
+    # ---- options
     open_var = tk.BooleanVar(value=config.get("talk_open_chat", True))
     send_var = tk.BooleanVar(value=config.get("talk_send", False))
     close_var = tk.BooleanVar(value=config.get("talk_close", False))
@@ -799,160 +906,11 @@ def main_window():
         for text, var, sub in items:
             cf_ui.toggle_row(parent, C, art, text, var, options_changed, sub)
 
-    section(page, "Sending")
-    b = body(page)
-    toggles(b, [("Open chat when I press it", open_var, None),
-                ("Send it when I let go", send_var, "Off: the line waits in chat until you send it"),
-                ("Close chat after sending", close_var, None),
-                ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing")])
-    _, right = cf_ui.row(b, C, "Wait before sending")
-    grace_box = ttk.Combobox(right, values=["0 s", "0.25 s", "0.5 s", "0.75 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"], state="readonly", width=7)
-    grace_box.set("%g s" % config.get("talk_grace", 2))
-    grace_box.pack(side="right")
-
-    def grace_changed(*_):
-        config["talk_grace"] = float(grace_box.get().split()[0])
-        save()
-
-    grace_box.bind("<<ComboboxSelected>>", grace_changed)
-
-    section(page, "Listening")
-    b = body(page)
-    toggles(b, [("Always listening", always_var, "Wired / USB mic: catches the first word"),
-                ("Sound cues", sounds_var, None),
-                ("Show the words on screen", overlay_var, "A strip near the bottom while you talk")])
-
-    # (10-24: WoW words - the engine learns the game's names and slang, and yours)
-    wow_var = tk.BooleanVar(value=config.get("wow_words", True))
-
-    def wow_changed(*_):
-        config["wow_words"] = bool(wow_var.get())
-        save()
-        voice.set_words(config["wow_words"], config.get("custom_words", []))
-        status_var.set("WoW words: %s." % ("On - game names, spells and chat slang are spelt the game's way"
-                                           if config["wow_words"] else "Off - plain English"))
-
-    def my_words():
-        win = tk.Toplevel(root)
-        win.title("My words")
-        win.configure(bg=C["bg"])
-        win.transient(root)
-        win.grab_set()
-        tk.Label(win, wraplength=380, justify="left",
-                 text="Your own words, one per line: your characters, guild, friends, anything the game "
-                      "should spell your way (e.g. Diail, Forever Guild).").pack(anchor="w", **pad)
-        box = tk.Text(win, width=40, height=12, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=6)
-        box.insert("1.0", chr(10).join(config.get("custom_words", [])))
-        box.pack(fill="both", expand=True, **pad)
-
-        def ok():
-            import wow_vocab
-            config["custom_words"] = wow_vocab.clean_custom(box.get("1.0", "end"))
-            save()
-            voice.set_words(config.get("wow_words", True), config["custom_words"])
-            win.destroy()
-            status_var.set("My words: %d saved%s." % (len(config["custom_words"]), "" if config.get("wow_words", True)
-                                                       else " (turn WoW words on to use them)"))
-
-        buttons = tk.Frame(win, bg=C["bg"])
-        buttons.pack(fill="x", **pad)
-        ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
-        ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=6)
-
-    section(page, "Words")
-    b = body(page)
-    cf_ui.toggle_row(b, C, art, "WoW words", wow_var, wow_changed, "Zones, spells, LFG / OOM... spelt the game's way")
-    _, right = cf_ui.row(b, C, "My words", "Your characters, guild, friends")
-    ttk.Button(right, style="Ghost.TButton", text="Edit", command=my_words).pack(side="right")
-
-    # (3.10, #cf-voice feedback 12-17) how the words are written
-    import cf_text
-    section(page, "Writing")
-    b = body(page)
-    _, right = cf_ui.row(b, C, "Text style", "Casual: all lowercase, no punctuation")
-    style_box = ttk.Combobox(right, values=[n for _, n, _ in cf_text.STYLES], state="readonly", width=14)
-    style_box.set(cf_text.STYLE_NAME.get(config.get("talk_style", "normal"), "Normal"))
-    style_box.pack(side="right")
-
-    def style_changed(*_):
-        for k, n, sub in cf_text.STYLES:
-            if n == style_box.get():
-                config["talk_style"] = k
-                status_var.set("Text style: %s - %s." % (n, sub))
-        save()
-
-    style_box.bind("<<ComboboxSelected>>", style_changed)
-    toggles(b, [("Numbers as digits", digits_var, "\"pull in ten\" is typed \"pull in 10\"")])
-
-    def swaps_editor():
-        win = tk.Toplevel(root)
-        win.title("Word swaps")
-        win.configure(bg=C["bg"])
-        win.transient(root)
-        win.grab_set()
-        tk.Label(win, wraplength=400, justify="left",
-                 text="Swap words before they're typed, one per line: what it hears = what it types. "
-                      "e.g.  them = dem,  you = ya,  are you = r u").pack(anchor="w", **pad)
-        box = tk.Text(win, width=40, height=12, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=6)
-        box.insert("1.0", chr(10).join(config.get("talk_swaps", [])))
-        box.pack(fill="both", expand=True, **pad)
-
-        def troll():
-            box.insert("end", ("" if not box.get("1.0", "end").strip() else chr(10)) + chr(10).join(TROLL_SWAPS))
-
-        def ok():
-            config["talk_swaps"] = ["%s = %s" % (a, b_) for a, b_ in cf_text.parse_swaps(box.get("1.0", "end"))]
-            save()
-            win.destroy()
-            status_var.set("Word swaps: %d saved." % len(config["talk_swaps"]))
-
-        buttons = tk.Frame(win, bg=C["bg"])
-        buttons.pack(fill="x", **pad)
-        ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
-        ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=6)
-        ttk.Button(buttons, text="Add troll talk", style="Ghost.TButton", command=troll).pack(side="right")
-
-    _, right = cf_ui.row(b, C, "Word swaps", "Your own: them = dem, you = ya ...")
-    ttk.Button(right, style="Ghost.TButton", text="Edit", command=swaps_editor).pack(side="right")
-    _, right = cf_ui.row(b, C, "Type it in", "Live translation: say it in your language, typed in another")
-    tr_box = ttk.Combobox(right, state="readonly", width=18)
-    tr_box.pack(side="right")
-
-    def tr_refresh():
-        lang = config.get("talk_language", "en")
-        names = ["Same as I speak"] + [core.LANGUAGE_NAME[c] for c in core.translate_targets(lang)]
-        tr_box.configure(values=names)
-        target = config.get("talk_translate")
-        if target not in core.translate_targets(lang):
-            config["talk_translate"] = target = None
-        tr_box.set(core.LANGUAGE_NAME[target] if target else names[0])
-
-    def tr_changed(*_):
-        pick = tr_box.get()
-        target = None
-        for c, n in core.LANGUAGES:
-            if n == pick:
-                target = c
-        config["talk_translate"] = target
-        save()
-        voice.set_language(config.get("talk_language", "en"), target)
-        eng = core.engine_to_load(config)
-        voice.load(eng)
-        show_language(flash=True)
-        status_var.set(("Live translation: you speak %s, it's typed in %s (with %s)." % (
-            core.LANGUAGE_NAME[config.get("talk_language", "en")], pick, core.ENGINE_SHORT.get(eng, eng)))
-            if target else "Typed in the language you speak.")
-
-    tr_box.bind("<<ComboboxSelected>>", tr_changed)
-    tr_refresh()
-
-    section(page, "Language and microphone")
-    b = body(page)
+    b = group(pv, "Language and microphone")
     # (12-16) language + engine: one summary row; Change opens the language picker
-    lang_row, lang_right = cf_ui.row(b, C, "Language", "")
-    lang_sub = lang_row.winfo_children()[0].winfo_children()
-    lang_title = lang_sub[0]
-    lang_detail = tk.Label(lang_row.winfo_children()[0], text="", fg=C["dim"], bg=b["bg"], font=("Segoe UI", 9), anchor="w")
+    lang_row, lang_right = cf_ui.row(b, C, "Language")
+    lang_title = lang_row.title
+    lang_detail = tk.Label(lang_row.left, text="", fg=C["dim"], bg=b["bg"], font=("Segoe UI", 9), anchor="w")
     lang_detail.pack(anchor="w")
 
     def show_language(flash=False):
@@ -960,7 +918,7 @@ def main_window():
         eng = config["talk_model"]
         lang_title.configure(text="%s  \u00b7  %s" % (core.LANGUAGE_NAME.get(lang, lang), core.ENGINE_SHORT.get(eng, core.MODELS.get(eng, eng))))
         m = core.RANKING.get(lang, {}).get(eng)
-        lang_detail.configure(text=("%.1f%% errors  \u00b7  %.1f s after you let go%s" % (m[0], m[1], "  \u00b7  \u2605 recommended" if eng == core.best_engine(lang) else ""))
+        lang_detail.configure(text=("%.1f%% errors  \u00b7  %.1f s%s" % (m[0], m[1], "  \u00b7  \u2605 recommended" if eng == core.best_engine(lang) else ""))
                               if m else "Not tested on WoW lines yet")
         target = config.get("talk_translate")
         if target and core.translate_engine(lang, target, eng):
@@ -992,10 +950,9 @@ def main_window():
         picker["p"].open()
 
     ttk.Button(lang_right, style="Ghost.TButton", text="Change", command=open_picker).pack(side="right")
-    show_language()
     _, mic_right = cf_ui.row(b, C, "Microphone")
     mics = ["System default"] + [name for _, name in cf_voice.microphones()]
-    mic_box = ttk.Combobox(mic_right, values=mics, state="readonly", width=30)
+    mic_box = ttk.Combobox(mic_right, values=mics, state="readonly", width=26)
     mic_box.set(config["talk_mic"] if config["talk_mic"] in mics else "System default")
 
     def mic_changed(*_):
@@ -1017,190 +974,173 @@ def main_window():
     ttk.Button(mic_right, style="Ghost.TButton", text="Test", command=test_mic).pack(side="right")
     mic_box.pack(side="right", padx=(0, 8))
 
-    # ---- app (3.11): start with Windows, close to the tray
-    import cf_tray
-    section(page, "App")
-    b = body(page)
-    frozen = bool(cf_tray.own_exe())
-    autostart_var = tk.BooleanVar(value=cf_tray.starts_with_windows())
-    traymode_var = tk.BooleanVar(value=config.get("close_to_tray", False))
+    b = group(pv, "Listening")
+    toggles(b, [("Always listening", always_var, "Catches the first word. Best with a wired / USB mic."),
+                ("Sound cues", sounds_var, None),
+                ("Show the words on screen", overlay_var, "A strip near the bottom of the screen while you talk")])
+    tk.Frame(pv, bg=C["bg"], height=int(18 * S)).pack(fill="x")
 
-    def app_changed():
-        config["close_to_tray"] = bool(traymode_var.get())
-        if frozen:
-            try:
-                cf_tray.start_with_windows(bool(autostart_var.get()))
-            except Exception as err:
-                status_var.set("Couldn't change Start with Windows: %s" % err)
-        elif autostart_var.get():
-            autostart_var.set(False)
-            status_var.set("Start with Windows works in the downloaded app (CFButtonsAndVoice.exe).")
+    # ================= CHAT =================
+    pc = make_page("chat", "Chat", "\uE8BD")
+    b = group(pc, "Sending")
+    toggles(b, [("Open chat when I press", open_var, None),
+                ("Send when I let go", send_var, "Off: the line waits in chat until you send it"),
+                ("Close chat after sending", close_var, None),
+                ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing")])
+    _, right = cf_ui.row(b, C, "Wait before sending", "Time to say \"cancel\" before it's sent")
+    grace_box = ttk.Combobox(right, values=["0 s", "0.25 s", "0.5 s", "0.75 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"], state="readonly", width=7)
+    grace_box.set("%g s" % config.get("talk_grace", 2))
+    grace_box.pack(side="right")
+
+    def grace_changed(*_):
+        config["talk_grace"] = float(grace_box.get().split()[0])
         save()
 
-    cf_ui.toggle_row(b, C, art, "Start with Windows", autostart_var, app_changed, "Opens hidden in the tray when you sign in")
-    cf_ui.toggle_row(b, C, art, "Close to the tray", traymode_var, app_changed,
-                     "The X hides the window; it keeps working. Quit from the tray icon")
+    grace_box.bind("<<ComboboxSelected>>", grace_changed)
 
-    # ---- gyro aim (3.11, owner 12-17): folded like the back buttons
-    import cf_gyro
-    gy_head = tk.Frame(page, bg=C["bg"])
-    gy_head.pack(fill="x", padx=18, pady=(16, 2))
-    tk.Frame(gy_head, bg=C["line"], height=1).pack(fill="x", pady=(0, 8))
-    gy_fold = tk.Label(gy_head, text="", fg=C["gold"], bg=C["bg"], font=("Segoe UI Semibold", 9), cursor="hand2")
-    gy_fold.pack(side="left")
-    label(gy_head, "  turn the controller to move the mouse", fg=C["dim"]).pack(side="left")
-    gy = tk.Frame(page, bg=C["bg"])
-    gyro_status = tk.StringVar(value="Looking for a motion controller...")
-    label(gy, var=gyro_status, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 2))
-    gb = body(gy)
-    _, right = cf_ui.row(gb, C, "Gyro on", "Steam Input's Gyro to Mouse, without Steam")
-    mode_box = ttk.Combobox(right, values=[t for _, t in cf_gyro.MODES], state="readonly", width=22)
-    mode_box.set(dict(cf_gyro.MODES).get(config.get("gyro_mode", "off"), "Off"))
-    mode_box.pack(side="right")
-    _, right = cf_ui.row(gb, C, "Gyro button", "For \"while held\" / \"turns it on / off\": a back button with no key is best")
-    gbtn_var = tk.StringVar(value=(config.get("gyro_button") or {}).get("label", "None"))
-    ttk.Button(right, style="Ghost.TButton", textvariable=gbtn_var, command=lambda: learn_gyro()).pack(side="right")
-    _, right = cf_ui.row(gb, C, "Speed", "Mouse pixels for each degree you turn")
-    speed_box = ttk.Combobox(right, values=["4", "8", "12", "16", "20", "24", "32", "40", "48", "64"], state="readonly", width=6)
-    speed_box.set("%g" % config.get("gyro_speed", 16))
-    speed_box.pack(side="right")
-    _, right = cf_ui.row(gb, C, "Left / right with")
-    axis_box = ttk.Combobox(right, values=["Turn (yaw)", "Lean (roll)"], state="readonly", width=12)
-    axis_box.set("Lean (roll)" if config.get("gyro_axis") == "roll" else "Turn (yaw)")
-    axis_box.pack(side="right")
-    gx_var = tk.BooleanVar(value=config.get("gyro_invert_x", False))
-    gyy_var = tk.BooleanVar(value=config.get("gyro_invert_y", False))
-    gwow_var = tk.BooleanVar(value=config.get("gyro_wow_only", True))
-    gcenter_var = tk.BooleanVar(value=config.get("gyro_center", True))
-    gclamp_var = tk.BooleanVar(value=config.get("gyro_clamp", True))
+    # (10-24: WoW words - the engine learns the game's names and slang, and yours)
+    wow_var = tk.BooleanVar(value=config.get("wow_words", True))
 
-    def gyro_changed(*_):
-        config["gyro_mode"] = {t: k for k, t in cf_gyro.MODES}.get(mode_box.get(), "off")
-        config["gyro_speed"] = float(speed_box.get())
-        config["gyro_axis"] = "roll" if axis_box.get().startswith("Lean") else "yaw"
-        config["gyro_invert_x"], config["gyro_invert_y"] = bool(gx_var.get()), bool(gyy_var.get())
-        config["gyro_wow_only"] = bool(gwow_var.get())
-        config["gyro_center"], config["gyro_clamp"] = bool(gcenter_var.get()), bool(gclamp_var.get())
+    def wow_changed(*_):
+        config["wow_words"] = bool(wow_var.get())
+        save()
+        voice.set_words(config["wow_words"], config.get("custom_words", []))
+        status_var.set("WoW words: %s." % ("On" if config["wow_words"] else "Off - plain words"))
+
+    def my_words():
+        win = tk.Toplevel(root)
+        win.title("My words")
+        win.configure(bg=C["bg"])
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, wraplength=380, justify="left",
+                 text="One per line: your characters, guild, friends... (e.g. Diail)").pack(anchor="w", **pad)
+        box = tk.Text(win, width=40, height=12, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=6)
+        box.insert("1.0", chr(10).join(config.get("custom_words", [])))
+        box.pack(fill="both", expand=True, **pad)
+
+        def ok():
+            import wow_vocab
+            config["custom_words"] = wow_vocab.clean_custom(box.get("1.0", "end"))
+            save()
+            voice.set_words(config.get("wow_words", True), config["custom_words"])
+            win.destroy()
+            status_var.set("My words: %d saved%s." % (len(config["custom_words"]), "" if config.get("wow_words", True)
+                                                       else " (turn WoW words on to use them)"))
+
+        buttons = tk.Frame(win, bg=C["bg"])
+        buttons.pack(fill="x", **pad)
+        ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
+        ttk.Button(buttons, text="Cancel", style="Ghost.TButton", command=win.destroy).pack(side="left", padx=6)
+
+    b = group(pc, "Words")
+    cf_ui.toggle_row(b, C, art, "WoW words", wow_var, wow_changed, "Zones, spells, LFG, OOM... spelt the game's way")
+    _, right = cf_ui.row(b, C, "My words", "Your characters, guild and friends, spelt your way")
+    ttk.Button(right, style="Ghost.TButton", text="Edit", command=my_words).pack(side="right")
+
+    # (3.10, #cf-voice feedback 12-17) how the words are written
+    import cf_text
+    b = group(pc, "Writing")
+    _, right = cf_ui.row(b, C, "Text style", "Casual: all lowercase, no full stops")
+    style_box = ttk.Combobox(right, values=[n for _, n, _ in cf_text.STYLES], state="readonly", width=14)
+    style_box.set(cf_text.STYLE_NAME.get(config.get("talk_style", "normal"), "Normal"))
+    style_box.pack(side="right")
+
+    def style_changed(*_):
+        for k, n, sub in cf_text.STYLES:
+            if n == style_box.get():
+                config["talk_style"] = k
+                status_var.set("Text style: %s - %s." % (n, sub))
         save()
 
-    for box in (mode_box, speed_box, axis_box):
-        box.bind("<<ComboboxSelected>>", gyro_changed)
-    cf_ui.toggle_row(gb, C, art, "Invert left / right", gx_var, gyro_changed)
-    cf_ui.toggle_row(gb, C, art, "Invert up / down", gyy_var, gyro_changed)
-    cf_ui.toggle_row(gb, C, art, "Only in WoW", gwow_var, gyro_changed, "Your desktop mouse stays still")
-    cf_ui.toggle_row(gb, C, art, "Start in the middle", gcenter_var, gyro_changed,
-                     "When gyro comes on, the pointer starts in the middle of WoW")
-    cf_ui.toggle_row(gb, C, art, "Stay inside WoW", gclamp_var, gyro_changed, "The pointer can't slide out onto other screens")
-    crow = tk.Frame(gy, bg=C["bg"])
-    crow.pack(fill="x", padx=18, pady=(4, 0))
-    ttk.Button(crow, style="Ghost.TButton", text="Calibrate", command=lambda: (gyro.calibrate(), status_var.set(
-        "Calibrating: leave the controller lying still for 2 seconds..."))).pack(side="left")
-    label(crow, "  if the mouse creeps by itself", fg=C["dim"]).pack(side="left")
-    label(gy, "In WoW: Controller Forever > Party > Healing Stick > Moves With: Gyro. New in 3.11 and not tried "
-              "on every pad yet - tell us how it feels. If Steam Input also has gyro on, turn one of them off.",
-          fg=C["dim"], wraplength=520).pack(anchor="w", padx=18, pady=(6, 8))
+    style_box.bind("<<ComboboxSelected>>", style_changed)
+    toggles(b, [("Numbers as digits", digits_var, "\"pull in ten\" is typed \"pull in 10\"")])
 
-    def show_gyro(show):
-        config["show_gyro"] = bool(show)
-        gy_fold.configure(text=("\u25be  GYRO AIM" if show else "\u25b8  GYRO AIM"))
-        if show:
-            gy.pack(fill="x", after=gy_head)
-        else:
-            gy.pack_forget()
+    def swaps_editor():
+        win = tk.Toplevel(root)
+        win.title("Word swaps")
+        win.configure(bg=C["bg"])
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, wraplength=400, justify="left",
+                 text="One per line: heard = typed   (them = dem,  are you = r u)").pack(anchor="w", **pad)
+        box = tk.Text(win, width=40, height=12, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", bd=6)
+        box.insert("1.0", chr(10).join(config.get("talk_swaps", [])))
+        box.pack(fill="both", expand=True, **pad)
 
-    gy_fold.bind("<Button-1>", lambda _=None: (show_gyro(not config.get("show_gyro")), core.save_config(config)))
-    show_gyro(config.get("show_gyro", False))
+        def troll():
+            box.insert("end", ("" if not box.get("1.0", "end").strip() else chr(10)) + chr(10).join(TROLL_SWAPS))
 
-    def learn_gyro():
-        pads.learning = "gyro"
-        learn_box["deadline"] = time.time() + 10
-        status_var.set("Press the button that turns gyro on (10 seconds)...")
+        def ok():
+            config["talk_swaps"] = ["%s = %s" % (a, b_) for a, b_ in cf_text.parse_swaps(box.get("1.0", "end"))]
+            save()
+            win.destroy()
+            status_var.set("Word swaps: %d saved." % len(config["talk_swaps"]))
 
-    def gyro_learned(guid, device, button, kind, label_):
-        config["gyro_button"] = {"guid": guid, "device": device, "button": button, "label": label_}
-        gbtn_var.set(label_)
-        if config.get("gyro_mode") not in ("button", "toggle"):
-            mode_box.set(dict(cf_gyro.MODES)["button"])
-        gyro_changed()
-        status_var.set("Gyro button: %s." % label_)
+        buttons = tk.Frame(win, bg=C["bg"])
+        buttons.pack(fill="x", **pad)
+        ttk.Button(buttons, text="Save", style="Accent.TButton", command=ok).pack(side="left")
+        ttk.Button(buttons, text="Cancel", style="Ghost.TButton", command=win.destroy).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Add troll talk", style="Ghost.TButton", command=troll).pack(side="right")
 
-    globals_box["gyro_learned"] = gyro_learned
-    wow_cache = {"t": 0, "v": False}
+    _, right = cf_ui.row(b, C, "Word swaps", "Your own swaps: them = dem, you = ya...")
+    ttk.Button(right, style="Ghost.TButton", text="Edit", command=swaps_editor).pack(side="right")
+    _, right = cf_ui.row(b, C, "Type it in", "Live translation: speak your language, it's typed in another")
+    tr_box = ttk.Combobox(right, state="readonly", width=18)
+    tr_box.pack(side="right")
 
-    def gyro_on():
-        mode = config.get("gyro_mode", "off")
-        if mode == "off":
-            return False
-        if mode == "rt":
-            on = any(d.get("rt") for d in pads.devices.values())
-        elif mode == "lt":
-            on = any(d.get("lt") for d in pads.devices.values())
-        elif mode == "button":
-            on = pads.gyro_held
-        elif mode == "toggle":
-            on = pads.gyro_toggled
-        else:
-            on = True
-        if on and config.get("gyro_wow_only", True):
-            now = time.time()
-            if now - wow_cache["t"] > 0.5:
-                wow_cache["t"], wow_cache["v"] = now, wow_in_front()
-            on = wow_cache["v"]
-        return on
+    def tr_refresh():
+        lang = config.get("talk_language", "en")
+        names = ["Same as I speak"] + [core.LANGUAGE_NAME[c] for c in core.translate_targets(lang)]
+        tr_box.configure(values=names)
+        target = config.get("talk_translate")
+        if target not in core.translate_targets(lang):
+            config["talk_translate"] = target = None
+        tr_box.set(core.LANGUAGE_NAME[target] if target else names[0])
 
-    def gyro_in_wow():
-        now = time.time()
-        if now - wow_cache["t"] > 0.5:
-            wow_cache["t"], wow_cache["v"] = now, wow_in_front()
-        return wow_cache["v"]
+    def tr_changed(*_):
+        pick = tr_box.get()
+        target = None
+        for c, n in core.LANGUAGES:
+            if n == pick:
+                target = c
+        config["talk_translate"] = target
+        save()
+        voice.set_language(config.get("talk_language", "en"), target)
+        eng = core.engine_to_load(config)
+        voice.load(eng)
+        show_language(flash=True)
+        status_var.set(("Live translation: %s \u2192 %s (%s)." % (
+            core.LANGUAGE_NAME[config.get("talk_language", "en")], pick, core.ENGINE_SHORT.get(eng, eng)))
+            if target else "Typed in the language you speak.")
 
-    gyro = cf_gyro.Gyro(config, gyro_on, gyro_in_wow)
-    if sys.platform == "win32":
-        gyro.start()
-    globals_box["gyro"] = gyro
+    tr_box.bind("<<ComboboxSelected>>", tr_changed)
+    tr_refresh()
+    show_language()
+    tk.Frame(pc, bg=C["bg"], height=int(18 * S)).pack(fill="x")
 
-    # ---- back buttons: folded away unless wanted (12-15: most players only use voice)
-    back_head = tk.Frame(page, bg=C["bg"])
-    back_head.pack(fill="x", padx=18, pady=(16, 2))
-    tk.Frame(back_head, bg=C["line"], height=1).pack(fill="x", pady=(0, 8))
-    fold = tk.Label(back_head, text="", fg=C["gold"], bg=C["bg"], font=("Segoe UI Semibold", 9), cursor="hand2")
-    fold.pack(side="left")
-    label(back_head, "  paddles / extra buttons as keys", fg=C["dim"]).pack(side="left")
+    # ================= BACK BUTTONS =================
+    import cf_binds
+    import cf_mirror
+    import cf_hide
+    pbk = make_page("back", "Back Buttons", "\uE7FC")
     en_var = tk.BooleanVar(value=config.get("enabled", True))
     if art.ok:
-        on_button = cf_ui.Switch(back_head, art, en_var, lambda: toggle())
+        on_button = cf_ui.Switch(pages["back"]["head"], art, en_var, lambda: toggle())
     else:
-        on_button = ttk.Checkbutton(back_head, variable=en_var, command=lambda: toggle())
+        on_button = ttk.Checkbutton(pages["back"]["head"], variable=en_var, command=lambda: toggle())
     on_button.pack(side="right")
-    label(back_head, var=on_var, fg=C["mut"]).pack(side="right", padx=(0, 8))
+    label(pages["back"]["head"], var=on_var, fg=C["mut"]).pack(side="right", padx=(0, 8))
     globals_box["on_button"] = on_button
-    back = tk.Frame(page, bg=C["bg"])
-
-    label(back, var=devices_var, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 2))
-    import cf_binds
-    # (3.11) live chips: each back button lights while it's held - see it work before WoW
-    chips = tk.Frame(back, bg=C["bg"])
-    chips.pack(fill="x", padx=18, pady=(2, 6))
+    label(pbk, var=devices_var, fg=C["dim"], font=("Segoe UI", 9)).pack(anchor="w", padx=28)
+    back_box = group(pbk, "Your back buttons")
+    # (3.11) each back button's chip lights while it's held - see it work before WoW
     chip_box = {"w": {}, "held": set()}
-
-    def build_chips():
-        for w in chips.winfo_children():
-            w.destroy()
-        chip_box["w"] = {}
-        names = [b_.get("name") for b_ in config["buttons"]]
-        if not names:
-            label(chips, "No back buttons yet.", fg=C["dim"]).pack(side="left")
-        for n in names:
-            w = tk.Label(chips, text=" %s " % n, fg=C["mut"], bg=C["pan"], font=("Segoe UI Semibold", 10),
-                         highlightthickness=1, highlightbackground=C["line"], padx=6, pady=2)
-            w.pack(side="left", padx=(0, 6))
-            chip_box["w"][n] = w
-        paint_chips()
 
     def paint_chips():
         for n, w in chip_box["w"].items():
             on = n in chip_box["held"]
-            w.configure(fg=C["bg"] if on else C["mut"], bg=C["gold"] if on else C["pan"])
+            w.configure(fg=C["bg"] if on else C["ink"], bg=C["gold"] if on else C["pan2"])
 
     def chip_held(guid, model, button, down):
         e = cf_binds.match_entry(config["buttons"], guid, model, button)
@@ -1209,61 +1149,27 @@ def main_window():
             paint_chips()
 
     globals_box["chip_held"] = chip_held
-    bb = tk.Frame(back, bg=C["bg"])
-    bb.pack(fill="x", padx=18)
-    tree = ttk.Treeview(bb, columns=("name", "key", "long", "double", "button", "device"), show="headings", height=3)
-    for col, title, width in (("name", "Back button", 80), ("key", "Sends", 70), ("long", "Long press", 100),
-                              ("double", "Double press", 100), ("button", "Controller button", 110), ("device", "Controller", 150)):
-        tree.heading(col, text=title)
-        tree.column(col, width=width, anchor="w")
-    tree.pack(fill="x")
-    bar = tk.Frame(back, bg=C["bg"])
-    bar.pack(fill="x", padx=18, pady=(6, 0))
-    bar2 = tk.Frame(back, bg=C["bg"])
-    bar2.pack(fill="x", padx=18, pady=(4, 0))
-    # (owner 12-17: Set Up Paddles "nothing happens" - its words showed up by the talk buttons, far above)
-    label(back, var=status_var, fg=C["grn"], wraplength=520).pack(anchor="w", padx=18, pady=(4, 0))
-    label(back, var=press_var, fg=C["mut"]).pack(anchor="w", padx=18, pady=(4, 0))
-
-    # timing (Steam Input's long press time / double press gap)
-    trow = tk.Frame(back, bg=C["bg"])
-    trow.pack(fill="x", padx=18, pady=(6, 0))
-    label(trow, "Long press after").pack(side="left")
-    long_box = ttk.Combobox(trow, values=["250 ms", "300 ms", "400 ms", "500 ms", "700 ms", "1000 ms"], width=8, state="readonly")
-    long_box.set("%d ms" % config.get("long_ms", cf_binds.LONG_MS))
-    long_box.pack(side="left", padx=(6, 18))
-    label(trow, "Double press within").pack(side="left")
-    dbl_box = ttk.Combobox(trow, values=["150 ms", "200 ms", "250 ms", "300 ms", "400 ms"], width=8, state="readonly")
-    dbl_box.set("%d ms" % config.get("double_ms", cf_binds.DOUBLE_MS))
-    dbl_box.pack(side="left", padx=6)
-
-    def times_changed(_=None):
-        config["long_ms"] = int(long_box.get().split()[0])
-        config["double_ms"] = int(dbl_box.get().split()[0])
-        save()
-
-    long_box.bind("<<ComboboxSelected>>", times_changed)
-    dbl_box.bind("<<ComboboxSelected>>", times_changed)
+    bar = buttons_row(pbk)
+    press_lab = label(pbk, var=press_var, fg=C["dim"], font=("Segoe UI", 9))
+    press_var.trace_add("write", lambda *_: press_lab.pack(anchor="w", padx=28, pady=(8, 0), after=bar)
+                        if press_var.get() else press_lab.pack_forget())
 
     # (3.11) virtual controller: back buttons acting as LT / RT / LT + LB ... (Steam Input style)
-    import cf_mirror
-    import cf_hide
-    vrow = tk.Frame(back, bg=C["bg"])
-    vrow.pack(fill="x", padx=18, pady=(8, 0))
+    vcard = group(pbk, "Virtual controller")
     vpad_var = tk.BooleanVar(value=config.get("virtual_pad", False))
-    cf_ui.toggle_row(vrow, C, art, "Virtual controller", vpad_var, lambda: vpad_changed(),
-                     "For back buttons that act as LT / RT / LT + LB...: WoW gets a copy of your pad")
+    cf_ui.toggle_row(vcard, C, art, "Use a virtual controller", vpad_var, lambda: vpad_changed(),
+                     "Needed for back buttons that act as LT / RT / LT + LB... WoW gets a copy of your controller; "
+                     "the real one is hidden from games while this app runs.")
     vstat_var = tk.StringVar(value="")
-    vline = tk.Frame(back, bg=C["bg"])
-    vline.pack(fill="x", padx=18)
-    label(vline, var=vstat_var, fg=C["mut"], wraplength=400).pack(side="left")
-    ttk.Button(vline, style="Ghost.TButton", text="Show my controller", command=lambda: (
-        cf_hide.show_all(), vstat_var.set("Hiding is off: WoW sees your real controller again."))).pack(side="right")
+    vf, vright = cf_ui.row(vcard, C, "")
+    vf.title.configure(textvariable=vstat_var, fg=C["mut"], font=("Segoe UI", 9), wraplength=int(330 * S), justify="left")
+    ttk.Button(vright, style="Ghost.TButton", text="Show my controller", command=lambda: (
+        cf_hide.show_all(), vstat_var.set("WoW sees your real controller again."))).pack(side="right")
     mirror = cf_mirror.Mirror()
     # (3.11, owner: "Add install button") the two free drivers it needs, one click
     import cf_drivers
     inst = {"busy": False, "q": queue.Queue()}
-    inst_btn = ttk.Button(vline, style="Accent.TButton", text="Install Drivers", command=lambda: install_drivers())
+    inst_btn = ttk.Button(vright, style="Accent.TButton", text="Install Drivers", command=lambda: install_drivers())
 
     def drivers_shown():
         miss = cf_drivers.missing() if sys.platform == "win32" else []
@@ -1310,13 +1216,14 @@ def main_window():
     root.after(300, install_tick)
     missing_now = drivers_shown()
     if missing_now:
-        vstat_var.set("Needs %s (free drivers by Nefarius): click Install Drivers." %
-                      " and ".join(d["name"] for d in missing_now))
+        vstat_var.set("Needs %s (free, by Nefarius)." % " and ".join(d["name"] for d in missing_now))
+    else:
+        vstat_var.set("On" if config.get("virtual_pad") else "Off")
 
     def vpad_start():
         exe = os.path.abspath(sys.executable)
         if drivers_shown():
-            vstat_var.set("Needs %s first: click Install Drivers." % " and ".join(d["name"] for d in cf_drivers.missing()))
+            vstat_var.set("Needs %s first: Install Drivers." % " and ".join(d["name"] for d in cf_drivers.missing()))
             return
         problem = cf_hide.setup(exe)
         if problem:
@@ -1330,14 +1237,13 @@ def main_window():
         pads.mirror = mirror
         cf_hide.hide(paths)
         core.note("virtual controller on; hid %d controller part(s) from games" % len(paths))
-        vstat_var.set("On: WoW sees the virtual controller; your real one is hidden from games while this app "
-                      "runs (%d part%s)." % (len(paths), "" if len(paths) == 1 else "s"))
+        vstat_var.set("On: WoW sees the virtual controller (real one hidden).")
 
     def vpad_stop():
         pads.mirror = None
         mirror.stop()
         cf_hide.show_all()
-        vstat_var.set("Off.")
+        vstat_var.set("Off")
 
     def vpad_changed():
         config["virtual_pad"] = bool(vpad_var.get())
@@ -1359,45 +1265,197 @@ def main_window():
         root.after(2500, vpad_start)  # (after the real pads are found, so the new one is ours)
     elif cf_hide.cli() and cf_hide.hidden_now():
         cf_hide.show_all()  # (left on by a crash: show the real controller again)
-    label(back, "Keep this app open while you play (minimised or in the tray is fine). Each press sends ONE key - "
-                "no repeats or strings of keys. Every key here (also a long / double press or two together) is a "
-                "back button slot in WoW: Controller Forever > Back Buttons, set up the slot shown and press it the "
-                "same way.", fg=C["dim"], wraplength=520).pack(anchor="w", padx=18, pady=(6, 8))
 
-    def show_back(show):
-        config["show_back_buttons"] = bool(show)
-        fold.configure(text=("\u25be  BACK BUTTONS" if show else "\u25b8  BACK BUTTONS"))
-        if show:
-            back.pack(fill="x", after=back_head)
+    # timing (Steam Input's long press time / double press gap)
+    tcard = group(pbk, "Timing")
+    _, right = cf_ui.row(tcard, C, "Long press after")
+    long_box = ttk.Combobox(right, values=["250 ms", "300 ms", "400 ms", "500 ms", "700 ms", "1000 ms"], width=8, state="readonly")
+    long_box.set("%d ms" % config.get("long_ms", cf_binds.LONG_MS))
+    long_box.pack(side="right")
+    _, right = cf_ui.row(tcard, C, "Double press within")
+    dbl_box = ttk.Combobox(right, values=["150 ms", "200 ms", "250 ms", "300 ms", "400 ms"], width=8, state="readonly")
+    dbl_box.set("%d ms" % config.get("double_ms", cf_binds.DOUBLE_MS))
+    dbl_box.pack(side="right")
+
+    def times_changed(_=None):
+        config["long_ms"] = int(long_box.get().split()[0])
+        config["double_ms"] = int(dbl_box.get().split()[0])
+        save()
+
+    long_box.bind("<<ComboboxSelected>>", times_changed)
+    dbl_box.bind("<<ComboboxSelected>>", times_changed)
+    tk.Frame(pbk, bg=C["bg"], height=int(18 * S)).pack(fill="x")
+
+    # ================= GYRO =================
+    import cf_gyro
+    pg_ = make_page("gyro", "Gyro Aim", "\uE7AD")
+    gyro_status = tk.StringVar(value="Looking for a motion controller...")
+    label(pg_, var=gyro_status, fg=C["dim"], font=("Segoe UI", 9)).pack(anchor="w", padx=28)
+    gb = group(pg_, "Gyro")
+    _, right = cf_ui.row(gb, C, "Gyro on", "Turn the controller to move the mouse (Steam Input's Gyro to Mouse, "
+                                           "without Steam). In Controller Forever: Party > Healing Stick > Moves With: "
+                                           "Gyro. If Steam Input also has gyro on, turn one of them off.")
+    mode_box = ttk.Combobox(right, values=[t for _, t in cf_gyro.MODES], state="readonly", width=22)
+    mode_box.set(dict(cf_gyro.MODES).get(config.get("gyro_mode", "off"), "Off"))
+    mode_box.pack(side="right")
+    _, right = cf_ui.row(gb, C, "Gyro button", "For \"while held\" / \"turns it on / off\". A back button with no key is best.")
+    gbtn_var = tk.StringVar(value=(config.get("gyro_button") or {}).get("label", "None"))
+    ttk.Button(right, style="Ghost.TButton", textvariable=gbtn_var, command=lambda: learn_gyro()).pack(side="right")
+    _, right = cf_ui.row(gb, C, "Speed", "Mouse pixels for each degree you turn")
+    speed_box = ttk.Combobox(right, values=["4", "8", "12", "16", "20", "24", "32", "40", "48", "64"], state="readonly", width=6)
+    speed_box.set("%g" % config.get("gyro_speed", 16))
+    speed_box.pack(side="right")
+    _, right = cf_ui.row(gb, C, "Left / right with")
+    axis_box = ttk.Combobox(right, values=["Turn (yaw)", "Lean (roll)"], state="readonly", width=12)
+    axis_box.set("Lean (roll)" if config.get("gyro_axis") == "roll" else "Turn (yaw)")
+    axis_box.pack(side="right")
+    gx_var = tk.BooleanVar(value=config.get("gyro_invert_x", False))
+    gyy_var = tk.BooleanVar(value=config.get("gyro_invert_y", False))
+    gwow_var = tk.BooleanVar(value=config.get("gyro_wow_only", True))
+    gcenter_var = tk.BooleanVar(value=config.get("gyro_center", True))
+    gclamp_var = tk.BooleanVar(value=config.get("gyro_clamp", True))
+
+    def gyro_changed(*_):
+        config["gyro_mode"] = {t: k for k, t in cf_gyro.MODES}.get(mode_box.get(), "off")
+        config["gyro_speed"] = float(speed_box.get())
+        config["gyro_axis"] = "roll" if axis_box.get().startswith("Lean") else "yaw"
+        config["gyro_invert_x"], config["gyro_invert_y"] = bool(gx_var.get()), bool(gyy_var.get())
+        config["gyro_wow_only"] = bool(gwow_var.get())
+        config["gyro_center"], config["gyro_clamp"] = bool(gcenter_var.get()), bool(gclamp_var.get())
+        save()
+
+    for box in (mode_box, speed_box, axis_box):
+        box.bind("<<ComboboxSelected>>", gyro_changed)
+    gb = group(pg_, "Feel")
+    cf_ui.toggle_row(gb, C, art, "Invert left / right", gx_var, gyro_changed)
+    cf_ui.toggle_row(gb, C, art, "Invert up / down", gyy_var, gyro_changed)
+    cf_ui.toggle_row(gb, C, art, "Only in WoW", gwow_var, gyro_changed, "Your desktop mouse stays still")
+    cf_ui.toggle_row(gb, C, art, "Start in the middle", gcenter_var, gyro_changed,
+                     "When gyro comes on, the pointer starts in the middle of WoW")
+    cf_ui.toggle_row(gb, C, art, "Stay inside WoW", gclamp_var, gyro_changed, "The pointer can't slide onto other screens")
+    _, right = cf_ui.row(gb, C, "Calibrate", "If the mouse creeps by itself: lay the controller still and press Calibrate")
+    ttk.Button(right, style="Ghost.TButton", text="Calibrate", command=lambda: (gyro.calibrate(), status_var.set(
+        "Calibrating: leave the controller lying still for 2 seconds..."))).pack(side="right")
+    tk.Frame(pg_, bg=C["bg"], height=int(18 * S)).pack(fill="x")
+
+    def learn_gyro():
+        pads.learning = "gyro"
+        learn_box["deadline"] = time.time() + 10
+        status_var.set("Press the button that turns gyro on... (10 s)")
+
+    def gyro_learned(guid, device, button, kind, label_):
+        config["gyro_button"] = {"guid": guid, "device": device, "button": button, "label": label_}
+        gbtn_var.set(label_)
+        if config.get("gyro_mode") not in ("button", "toggle"):
+            mode_box.set(dict(cf_gyro.MODES)["button"])
+        gyro_changed()
+        status_var.set("Gyro button: %s." % label_)
+
+    globals_box["gyro_learned"] = gyro_learned
+    wow_cache = {"t": 0, "v": False}
+
+    def gyro_on():
+        mode = config.get("gyro_mode", "off")
+        if mode == "off":
+            return False
+        if mode == "rt":
+            on = any(d.get("rt") for d in pads.devices.values())
+        elif mode == "lt":
+            on = any(d.get("lt") for d in pads.devices.values())
+        elif mode == "button":
+            on = pads.gyro_held
+        elif mode == "toggle":
+            on = pads.gyro_toggled
         else:
-            back.pack_forget()
+            on = True
+        if on and config.get("gyro_wow_only", True):
+            now = time.time()
+            if now - wow_cache["t"] > 0.5:
+                wow_cache["t"], wow_cache["v"] = now, wow_in_front()
+            on = wow_cache["v"]
+        return on
 
-    def fold_click(_=None):
-        show_back(not config.get("show_back_buttons"))
-        core.save_config(config)
+    def gyro_in_wow():
+        now = time.time()
+        if now - wow_cache["t"] > 0.5:
+            wow_cache["t"], wow_cache["v"] = now, wow_in_front()
+        return wow_cache["v"]
 
-    fold.bind("<Button-1>", fold_click)
-    show_back(config.get("show_back_buttons", bool(config.get("buttons"))))
-    tk.Frame(page, bg=C["bg"], height=10).pack(fill="x", side="bottom")
+    gyro = cf_gyro.Gyro(config, gyro_on, gyro_in_wow)
+    if sys.platform == "win32":
+        gyro.start()
+    globals_box["gyro"] = gyro
 
-    def extra_text(b_, what):
-        k, n = b_.get(what + "_key"), b_.get(what + "_name")
-        return "%s (%s)" % (n, k) if k else "-"
+    # ================= APP =================
+    import cf_tray
+    pa = make_page("app", "App", "\uE713")
+    b = group(pa, "Windows")
+    frozen = bool(cf_tray.own_exe())
+    autostart_var = tk.BooleanVar(value=cf_tray.starts_with_windows())
+    traymode_var = tk.BooleanVar(value=config.get("close_to_tray", False))
+
+    def app_changed():
+        config["close_to_tray"] = bool(traymode_var.get())
+        if frozen:
+            try:
+                cf_tray.start_with_windows(bool(autostart_var.get()))
+            except Exception as err:
+                status_var.set("Couldn't change Start with Windows: %s" % err)
+        elif autostart_var.get():
+            autostart_var.set(False)
+            status_var.set("Start with Windows works in the downloaded app (CFButtonsAndVoice.exe).")
+        save()
+
+    cf_ui.toggle_row(b, C, art, "Start with Windows", autostart_var, app_changed, "Opens hidden in the tray when you sign in")
+    cf_ui.toggle_row(b, C, art, "Close to the tray", traymode_var, app_changed,
+                     "The X hides the window and it keeps working. Quit from the tray icon.")
+    label(pa, "Keep the app open while you play: minimised or in the tray is fine.", fg=C["dim"],
+          font=("Segoe UI", 9)).pack(anchor="w", padx=28, pady=(12, 0))
+    tk.Frame(pa, bg=C["bg"], height=int(18 * S)).pack(fill="x")
+
+    def show_back(_show=True):
+        show_page("back")
 
     def refresh():
-        tree.delete(*tree.get_children())
-        for i, b_ in enumerate(config["buttons"]):
-            tree.insert("", "end", iid="b%d" % i, values=(
-                b_["name"] + ("  (toggle)" if b_.get("toggle") else ""),
-                ("acts as " + __import__("cf_mirror").ACT_LABEL[b_["acts"]]) if b_.get("acts") else (b_["key"] or "pick Acts as"),
-                extra_text(b_, "long"),
-                extra_text(b_, "double"), ("Key " + core.key_name(b_["button"])) if b_.get("guid") == core.KEYBOARD
-                else "Button %d" % (b_["button"] + 1), b_["device"]))
-        for i, c in enumerate(config.get("chords", [])):
-            tree.insert("", "end", iid="c%d" % i, values=(
-                "%s (together)" % c["name"], c["key"], "-", "-", " + ".join(c.get("labels", [])), c.get("device", "")))
-        tree.configure(height=max(3, min(8, len(config["buttons"]) + len(config.get("chords", [])))))
-        build_chips()
+        """Each back button as one row: its chip (lights while held), what it does, where it comes from."""
+        cf_ui.clear(back_box)
+        chip_box["w"] = {}
+        if not config["buttons"] and not config.get("chords"):
+            label(back_box, "None yet. Press Set Up Paddles, then each paddle in turn.", fg=C["dim"]).pack(
+                anchor="w", padx=14, pady=10)
+        rows = [("b", i, b_) for i, b_ in enumerate(config["buttons"])] + \
+               [("c", i, c) for i, c in enumerate(config.get("chords", []))]
+        for kind, i, e in rows:
+            f, right = cf_ui.row(back_box, C, "")
+            ch = chip(f.line, e["name"])
+            ch.configure(width=4)
+            ch.pack(side="left", before=f.title)
+            f.title.pack_configure(padx=(10, 0))
+            if kind == "b":
+                chip_box["w"][e["name"]] = ch
+                if e.get("acts"):
+                    does = "acts as " + cf_mirror.ACT_LABEL[e["acts"]]
+                else:
+                    does = ("sends " + e["key"]) if e.get("key") else "pick what it acts as"
+                extra = ["hold \u2192 %s" % e["long_name"]] if e.get("long_name") else []
+                extra += ["double \u2192 %s" % e["double_name"]] if e.get("double_name") else []
+                extra += ["toggle"] if e.get("toggle") else []
+                src = ("%s key" % core.key_name(e["button"])) if e.get("guid") == core.KEYBOARD else \
+                      "button %d  \u00b7  %s" % (e["button"] + 1, e["device"])
+            else:
+                does = "%s together \u2192 sends %s" % (" + ".join(e.get("labels", [])), e["key"])
+                extra, src = [], e.get("device", "")
+            f.title.configure(text=does, fg=C["ink"] if (e.get("acts") or e.get("key")) else C["gold"])
+            if extra:
+                label(f.line, "  \u00b7  ".join(extra), fg=C["blue"], font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
+            label(f.left, src, fg=C["dim"], font=("Segoe UI", 9)).pack(anchor="w", padx=(int(48 * S), 0))
+            cf_ui.icon_button(right, "\uE711", lambda k=kind, i=i: remove(k, i), C, C["red"], "Remove").pack(side="right")
+            if kind == "b":
+                cf_ui.icon_button(right, "\uE70F", lambda i=i: edit_button(config["buttons"][i]), C, None,
+                                  "Edit: what it acts as, long / double press, toggle").pack(side="right")
+                for w in (f, f.left, f.line, f.title):
+                    w.bind("<Double-1>", lambda _e, i=i: edit_button(config["buttons"][i]))
+        paint_chips()
         on = config.get("enabled", True)
         on_var.set("On" if on else "Off")
         if bool(en_var.get()) != bool(on):
@@ -1443,11 +1501,10 @@ def main_window():
         tog = tk.BooleanVar(value=bool(entry.get("toggle")))
         ttk.Checkbutton(win, text="Toggle: press once to hold it down, again to let go", variable=tog).grid(
             row=5, column=0, columnspan=2, sticky="w", **pad)
-        tk.Label(win, fg=C["dim"], bg=C["bg"], wraplength=360, justify="left",
-                 text="Acts as LT / RT / LT + LB...: holds those on the virtual controller while you hold the back "
-                      "button (needs Virtual Controller on; long / double press and toggle don't apply then). "
-                      "With a long or double press set, a tap is sent when you let go. Toggle works only without "
-                      "them.").grid(row=6, column=0, columnspan=2, sticky="w", **pad)
+        tk.Label(win, fg=C["dim"], bg=C["bg"], wraplength=340, justify="left", font=("Segoe UI", 9),
+                 text="Acts as holds those controller buttons while you hold this one (Virtual Controller "
+                      "turns on). Toggle only works without long / double press.").grid(
+            row=6, column=0, columnspan=2, sticky="w", **pad)
         msg = tk.Label(win, fg=C["red"], bg=C["bg"])
         msg.grid(row=7, column=0, columnspan=2, sticky="w", **pad)
 
@@ -1550,14 +1607,13 @@ def main_window():
         if not wiz["left"]:
             pads.learning = False
             keys = [b_["name"] for b_ in config["buttons"] if b_.get("guid") == core.KEYBOARD and not b_.get("acts")]
-            status_var.set(("Paddles done. %s came in as keyboard keys (iCUE): double-click each and pick what it "
-                            "acts as (RT + RB...), then turn Virtual Controller on." % ", ".join(keys)) if keys else
-                           "Paddles done. In WoW: Controller Forever > Back Buttons > set them up (it asks for L4, "
-                           "R4, L5, R5 in turn).")
+            status_var.set(("Paddles done. %s came in as keys (iCUE): click the pencil on each and pick what it "
+                            "acts as." % ", ".join(keys)) if keys else
+                           "Paddles done. In WoW: Controller Forever > Back Buttons, set up L4, R4, L5, R5.")
             return
         pads.learning = "wizard"
         learn_box["deadline"] = time.time() + 15
-        status_var.set("Press the paddle you want as %s (15 seconds; wait to stop)." % wiz["left"][0])
+        status_var.set("Press the paddle for %s... (15 s, wait to stop)" % wiz["left"][0])
 
     def wizard():
         if not pads.devices:
@@ -1637,31 +1693,25 @@ def main_window():
         status_var.set("Press the back button now (10 seconds)...")
         show_back(True)
 
-    def edit(_=None):
-        sel = tree.selection()
-        if sel and sel[0].startswith("b"):
-            edit_button(config["buttons"][int(sel[0][1:])])
-
-    tree.bind("<Double-1>", edit)
-
-    def remove():
-        for iid in sorted(tree.selection(), reverse=True):
-            if iid.startswith("c"):
-                cf_binds.remove_chord(config, int(iid[1:]))
-            else:
-                b_ = config["buttons"][int(iid[1:])]
-                core.remove_button(config, b_["guid"], b_["button"])
+    def remove(kind, i):
+        if kind == "c":
+            cf_binds.remove_chord(config, i)
+        else:
+            b_ = config["buttons"][i]
+            core.remove_button(config, b_["guid"], b_["button"])
         save()
 
     def toggle():
         config["enabled"] = bool(en_var.get())
         save()
 
-    ttk.Button(bar, style="Accent.TButton", text="+ Add Back Button", command=add).pack(side="left")
-    ttk.Button(bar, style="Accent.TButton", text="Set Up Paddles", command=wizard).pack(side="left", padx=6)
-    ttk.Button(bar, style="Ghost.TButton", text="+ Two Together", command=add_chord).pack(side="left")
-    ttk.Button(bar2, style="Ghost.TButton", text="Edit", command=edit).pack(side="left")
-    ttk.Button(bar2, style="Ghost.TButton", text="Remove", command=remove).pack(side="left", padx=6)
+    ttk.Button(bar, style="Accent.TButton", text="Set Up Paddles", command=wizard).pack(side="left")
+    ab = ttk.Button(bar, style="Ghost.TButton", text="+ Add One", command=add)
+    ab.pack(side="left", padx=6)
+    cf_ui.tip(ab, "Add a single back button: press it when asked", C)
+    tb = ttk.Button(bar, style="Ghost.TButton", text="+ Two Together", command=add_chord)
+    tb.pack(side="left")
+    cf_ui.tip(tb, "Two back buttons pressed together send a key of their own (Steam Input chords)", C)
 
     # The words on screen: a small always-on-top strip near the bottom
     # (a game in exclusive full screen hides it; borderless / windowed shows it).
@@ -1716,17 +1766,17 @@ def main_window():
     def poll():
         if pads.learning == "talk" and time.time() > learn_box["deadline"]:
             pads.learning = False
-            status_var.set("Nothing came in. Press + Add Talk Button again, then the button or key you want.")
+            status_var.set("Nothing came in. Try + Add Talk Button again.")
         elif pads.learning and time.time() > learn_box["deadline"]:
             pads.learning = False
-            status_var.set("Nothing came in. This controller doesn't send that back button to Windows as its own "
-                           "button - try its other modes (XInput / DInput / Switch), or set it up in Steam Input.")
+            status_var.set("Nothing came in. Your controller may not send that paddle to Windows: try its other "
+                           "mode (XInput / DInput / Switch) or its own app (iCUE...).")
         try:
             while True:
                 msg = pads.out.get_nowait()
                 if msg[0] == "devices":
-                    devices_var.set("Controllers: " + (", ".join("%s (%d buttons)" % (n, c) for n, _, c in msg[1])
-                                                     or "none found - plug one in"))
+                    devices_var.set(("Controllers: " + ", ".join(n for n, _, c in msg[1])) if msg[1]
+                                    else "No controller found: plug one in")
                 elif msg[0] == "learned" and msg[6] == "talk":
                     _, guid, device, button, kind, label, _, mods = msg
                     status_var.set("")
@@ -1749,9 +1799,8 @@ def main_window():
                 elif msg[0] == "learned":
                     _, guid, device, button, kind, label, _, _ = msg
                     if kind == "regular":
-                        status_var.set("That came in as %s. Your controller copies %s on that back button, so this app "
-                                       "can't tell them apart. Try the controller's other modes (XInput / DInput / "
-                                       "Switch), or its own app." % (label, label))
+                        status_var.set("That came in as %s: your controller copies %s on that paddle. Try its other "
+                                       "mode (XInput / DInput / Switch) or its own app." % (label, label))
                     else:
                         status_var.set("")
                         pick_key_and_name(guid, device, button, label)
@@ -1770,6 +1819,8 @@ def main_window():
                     status_var.set(msg[1])
         except queue.Empty:
             pass
+        if (status_var.get() and not pads.learning and not inst["busy"] and time.time() - stat_t["t"] > 14):
+            status_var.set("")  # (3.11 revamp: a message stays 14 s, then the line goes away)
         if overlay["hide_at"] and time.time() > overlay["hide_at"]:
             overlay_hide()
         tick["n"] = tick.get("n", 0) + 1
@@ -1848,8 +1899,9 @@ def main_window():
     poll()
     # (the window opens as tall as the page, up to most of the screen)
     root.update_idletasks()
-    want_h = min(page.winfo_reqheight(), int(root.winfo_screenheight() * 0.85))
-    root.geometry("%dx%d" % (max(page.winfo_reqwidth(), 560), want_h))
+    show_page(config.get("ui_page") if config.get("ui_page") in pages else "voice")
+    root.geometry("%dx%d" % (min(int(840 * S), int(root.winfo_screenwidth() * 0.9)),
+                             min(int(640 * S), int(root.winfo_screenheight() * 0.85))))
     root.mainloop()
 
 
