@@ -571,6 +571,7 @@ def main_window():
     root.title("%s %s" % (APP_NAME, VERSION))
     pad = {"padx": 10, "pady": 4}
     C = apply_theme(root, ttk)
+    import cf_strip
     import cf_ui
     art = cf_ui.Art(root, C)
     cf_ui.style_buttons(ttk.Style(root), art, C)
@@ -984,7 +985,9 @@ def main_window():
         save()
         voice.set_always(config["talk_always"] and not pads.asleep, config.get("talk_mic"))
         if not config["talk_overlay"]:
-            overlay_hide()
+            strip.stop_move()
+            strip.hide()
+        spot_row()
 
     def toggles(parent, items):
         for text, var, sub in items:
@@ -1061,7 +1064,51 @@ def main_window():
     b = group(pv, "Listening")
     toggles(b, [("Always listening", always_var, "Catches the first word. Best with a wired / USB mic."),
                 ("Sound cues", sounds_var, None),
-                ("Show the words on screen", overlay_var, "A strip near the bottom of the screen while you talk")])
+                ("Show the words on screen", overlay_var, "A strip with what it heard, over your game")])
+    # (#cf-voice, cuirlayne: the strip sat on their button HUD)
+    spot_card = tk.Frame(b, bg=b["bg"])
+    spot_card._cf_rows = 1  # (a divider above it)
+    _, right = cf_ui.row(spot_card, C, "Words position", "Move it: drag the strip anywhere, also to another screen, then press Done")
+
+    def spot_changed(*_):
+        pick = [k for k, v in cf_strip.SPOTS.items() if v == spot_box.get()][0]
+        if strip.moving:
+            strip.stop_move()
+        config["talk_spot"] = pick
+        save()
+        if pick == "custom" and not config.get("talk_spot_xy"):
+            move_strip()
+        else:
+            strip.show("Your words show here", 2.5)
+
+    def spot_moved():
+        spot_box.set(cf_strip.SPOTS[config.get("talk_spot", "bottom")])
+        move_btn.configure(text="Move it")
+        save()
+        strip.show("Your words show here", 2.5)
+
+    def move_strip():
+        if strip.moving:
+            strip.stop_move()
+        else:
+            move_btn.configure(text="Done")
+            strip.start_move()
+
+    strip = cf_strip.Strip(root, config, spot_moved)
+    move_btn = ttk.Button(right, style="Ghost.TButton", text="Move it", command=move_strip)
+    move_btn.pack(side="right")
+    spot_box = ttk.Combobox(right, values=list(cf_strip.SPOTS.values()), state="readonly", width=9)
+    spot_box.set(cf_strip.SPOTS[config.get("talk_spot", "bottom")])
+    spot_box.bind("<<ComboboxSelected>>", spot_changed)
+    spot_box.pack(side="right", padx=(0, 8))
+
+    def spot_row():  # (no words on screen = no row for where they go)
+        if config.get("talk_overlay", True):
+            spot_card.pack(fill="x")
+        else:
+            spot_card.pack_forget()
+
+    spot_row()
     tk.Frame(pv, bg=C["bg"], height=int(18 * S)).pack(fill="x")
 
     # ================= CHAT =================
@@ -1842,42 +1889,6 @@ def main_window():
     tb.pack(side="left")
     cf_ui.tip(tb, "Two back buttons pressed together send a key of their own (Steam Input chords)", C)
 
-    # The words on screen: a small always-on-top strip near the bottom
-    # (a game in exclusive full screen hides it; borderless / windowed shows it).
-    overlay = {"win": None, "label": None, "hide_at": 0}
-
-    def overlay_show(text, seconds):
-        if not config.get("talk_overlay", True):
-            return
-        try:
-            if overlay["win"] is None:
-                w = tk.Toplevel(root)
-                w.overrideredirect(True)
-                w.attributes("-topmost", True)
-                w.attributes("-alpha", 0.88)
-                w.configure(bg="#101418")
-                lab = tk.Label(w, text="", font=("Segoe UI", 15), fg="#f3e6b8", bg="#101418", padx=18, pady=8, wraplength=900)
-                lab.pack()
-                overlay["win"], overlay["label"] = w, lab
-            overlay["label"].configure(text=text)
-            overlay["win"].update_idletasks()
-            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-            ww, wh = overlay["win"].winfo_reqwidth(), overlay["win"].winfo_reqheight()
-            overlay["win"].geometry("+%d+%d" % ((sw - ww) // 2, int(sh * 0.78) - wh // 2))
-            overlay["win"].deiconify()
-            overlay["win"].attributes("-topmost", True)
-            overlay["hide_at"] = time.time() + seconds
-        except Exception:
-            pass
-
-    def overlay_hide():
-        try:
-            if overlay["win"] is not None:
-                overlay["win"].withdraw()
-        except Exception:
-            pass
-        overlay["hide_at"] = 0
-
     voice = cf_voice.Voice(lambda text: pads.out.put(("engine", text)),
                            lambda text, took: pads.out.put(("heard", ('Heard: "%s"  (%.2f s)' % (text, took))
                                                             if text else "Heard nothing.")))
@@ -1912,9 +1923,9 @@ def main_window():
                     pick_channel(guid, device, button, label, kind, mods)
                 elif msg[0] == "talk":
                     heard_var.set(msg[1])
-                    overlay_show(msg[1], 30)
+                    strip.show(msg[1], 30)
                 elif msg[0] == "overlay":
-                    overlay_show(msg[1], 2.5)
+                    strip.show(msg[1], 2.5)
                 elif msg[0] == "heard":
                     heard_var.set(msg[1])
                 elif msg[0] == "learned" and msg[6] == "wizard":
@@ -1953,8 +1964,7 @@ def main_window():
             pass
         if (status_var.get() and not pads.learning and not inst["busy"] and time.time() - stat_t["t"] > 14):
             status_var.set("")  # (3.11 revamp: a message stays 14 s, then the line goes away)
-        if overlay["hide_at"] and time.time() > overlay["hide_at"]:
-            overlay_hide()
+        strip.tick()
         tick["n"] = tick.get("n", 0) + 1
         if tick["n"] % 40 == 1 and "gyro" in globals_box:  # (every 2 s: gyro status + battery)
             g = globals_box["gyro"]
@@ -2008,6 +2018,7 @@ def main_window():
 
     def x_pressed():
         if config.get("close_to_tray") and tray_box.get("tray"):
+            strip.stop_move()
             root.withdraw()
         else:
             closing()

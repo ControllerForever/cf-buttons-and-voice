@@ -188,7 +188,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.11.2"
+VERSION = "3.11.3"
 
 
 class WaitingLine:
@@ -626,6 +626,10 @@ def load_config(path=None):
             "talk_grace": data.get("talk_grace") if isinstance(data.get("talk_grace"), (int, float)) and 0 <= data.get("talk_grace") <= 10 else 2,
             "talk_sounds": data.get("talk_sounds") is not False,
             "talk_overlay": data.get("talk_overlay") is not False,
+            # (3.11.3) where the words on screen sit; xy = the strip's middle, for "custom" (dragged)
+            "talk_spot": data.get("talk_spot") if (data.get("talk_spot") in ("top", "middle") or
+                                                   data.get("talk_spot") == "custom" and _clean_xy(data.get("talk_spot_xy"))) else "bottom",
+            "talk_spot_xy": _clean_xy(data.get("talk_spot_xy")),
             "talk_open_chat": data.get("talk_open_chat") is not False,
             "talk_send": data.get("talk_send") is True,
             "talk_close": data.get("talk_close") is True,
@@ -667,6 +671,11 @@ def load_config(path=None):
 
 def _num(v, lo, hi, default):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else default
+
+
+def _clean_xy(v):
+    ok = isinstance(v, list) and len(v) == 2 and all(_num(n, -50000, 50000, None) is not None for n in v)
+    return [int(v[0]), int(v[1])] if ok else None
 
 
 def _clean_chords(chords):

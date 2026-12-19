@@ -37,7 +37,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 - **Send it when I let go** - on for quick chat; off if you like to check the line first: press your talk button again (or Enter) to send it.
 - **Close chat after sending** - off. Only turn it on if your chat box stays open after a line is sent; otherwise it opens the game menu.
 - **Always listening** - on with a wired or USB headset (catches your first word); off with Bluetooth.
-- **Show the words on screen** - shows what it heard near the bottom (WoW must be windowed or borderless).
+- **Show the words on screen** - shows what it heard, at the top, middle or bottom, or anywhere you drag it with **Move it** (WoW must be windowed or borderless).
 - **WoW words** - on. Add your characters, guild and friends under **My words**.
 - **Only type into WoW** - on if you also use Discord or a browser: when WoW isn't the window in front, nothing is typed anywhere.
 

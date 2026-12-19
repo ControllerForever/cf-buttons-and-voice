@@ -227,6 +227,25 @@ class Core(unittest.TestCase):
             back = core.load_config(path)
             self.assertEqual((back["talks"][0]["button"], back["talks"][0]["channel"], back["talk_model"]), (7, "default", "tiny.en"), "the old single talk button kept; bad values dropped")
 
+    def test_words_position(self):
+        import cf_strip
+        main = (0, 0, 2560, 1440)
+        self.assertEqual(cf_strip.place("bottom", (400, 50), None, main), (1080, 1098), "bottom: where it always was")
+        self.assertEqual(cf_strip.place("custom", (400, 50), [300, 200], main), (100, 175), "my spot: the strip's middle there")
+        self.assertEqual(cf_strip.place("custom", (900, 90), [300, 1430], main), (0, 1350), "a long line stays on the screen")
+        self.assertEqual(cf_strip.place("custom", (400, 50), [-1000, -700], (-2560, -1440, 0, 0)), (-1200, -725), "a screen left / above")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "c.json")
+            for saved, spot, xy in (("{}", "bottom", None), ('{"talk_spot": "top"}', "top", None), ('{"talk_spot": "moon"}', "bottom", None),
+                                    ('{"talk_spot": "custom"}', "bottom", None), ('{"talk_spot": "custom", "talk_spot_xy": [5, "a"]}', "bottom", None),
+                                    ('{"talk_spot": "custom", "talk_spot_xy": [-50, 900]}', "custom", [-50, 900])):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(saved)
+                c = core.load_config(path)
+                self.assertEqual((c["talk_spot"], c["talk_spot_xy"]), (spot, xy), saved)
+            core.save_config(c, path)
+            self.assertEqual(core.load_config(path)["talk_spot_xy"], [-50, 900], "kept after a restart")
+
     def test_clean_text(self):
         self.assertEqual(core.clean_text(" Need a heal  over here. "), "Need a heal over here.")
         self.assertEqual(core.clean_text("[BLANK_AUDIO]"), "")
