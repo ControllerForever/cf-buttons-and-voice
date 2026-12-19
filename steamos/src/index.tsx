@@ -38,7 +38,7 @@ type Status = {
   message: string;
   heard: string;
   line: string;
-  controller: boolean;
+  controllers: string[];
   config: Config;
   version: string;
   channels: [string, string][];
@@ -181,7 +181,11 @@ function Content() {
           <div style={{ fontSize: "13px", lineHeight: "18px" }}>
             <b style={{ color: STATE_COLOR[status.state] || undefined }}>{STATE_TEXT[status.state] || status.state}</b>
             {status.message ? <div style={{ opacity: 0.75 }}>{status.message}</div> : null}
-            {!status.controller ? <div style={{ color: "#ffb05a" }}>Steam Deck controller not found</div> : null}
+            {status.controllers.length ? (
+              <div style={{ opacity: 0.75 }}>Controllers: {status.controllers.join(", ")}</div>
+            ) : (
+              <div style={{ color: "#ffb05a" }}>No controller found</div>
+            )}
             {status.heard ? <div style={{ marginTop: 6, color: "#6cbaff" }}>Heard: "{status.heard}"</div> : null}
           </div>
         </PanelSectionRow>
@@ -256,7 +260,7 @@ function Content() {
         <PanelSectionRow>
           <ButtonItem
             layout="below"
-            description="A back button (L4 / R4 / L5 / R5) or a combo like L1 + R1. In Steam Input, leave it unbound."
+            description="A back button (L4 / R4 / L5 / R5) or a combo like L1 + R1 (LB + RB on an Xbox controller). Pick one the game doesn't use."
             onClick={() => capture(null)}
           >
             + Add talk button

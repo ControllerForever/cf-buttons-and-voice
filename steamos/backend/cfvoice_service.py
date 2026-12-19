@@ -121,7 +121,7 @@ class Service:
         if self.cfg["always"]:
             self.voice.set_always(True, self.cfg["mic"] or None)
         self.rebuild_combos()
-        self.reader = deck_input.DeckReader(self.on_held, self.log)
+        self.reader = deck_input.PadReader(self.on_held, self.log)
         self.reader.start()
         threading.Thread(target=self.type_loop, daemon=True).start()
         threading.Thread(target=self.watch, daemon=True).start()
@@ -416,7 +416,7 @@ class Service:
                 "targets": [[c, core.LANGUAGE_NAME[c]] for c in core.translate_targets(lang)],
                 "engine_used": core.engine_to_load(core_config(self.cfg)),
                 "state": self.state, "message": self.message, "heard": self.last_heard, "line": self.last_line,
-                "controller": bool(self.reader and self.reader.path), "config": self.cfg, "version": core.VERSION,
+                "controllers": self.reader.names() if self.reader else [], "config": self.cfg, "version": core.VERSION,
                 "channels": [[k, label] for k, label, _p in core.CHANNELS],
                 "languages": [[code, name, core.LANG_INFO.get(code, ("", "", ""))[0]] for code, name in core.LANGUAGES],
                 "engines": [[e, core.engine_label(lang, e)] for e in core.ranked_engines(lang)],

@@ -44,6 +44,127 @@ class Input(unittest.TestCase):
         self.assertIsNone(d.Combo([]).update({"A"}))
 
 
+class OtherPads(unittest.TestCase):
+    """Xbox and other pads (#cf-voice, spiritbearr: LB + D-pad Right worked on the Deck, not on an Xbox pad)."""
+    USB = {0, 1, 2, 3, 4, 5, 16, 17}
+    BLUETOOTH = {0, 1, 2, 5, 9, 10, 16, 17}
+
+    def state(self, axes, vendor=0x045E, ranges=None):
+        return d.PadState(vendor, axes, ranges)
+
+    def test_lb_and_dpad_right(self):
+        for axes in (self.USB, self.BLUETOOTH):
+            s = self.state(axes)
+            s.event(d.EV_KEY, 0x136, 1)
+            s.event(d.EV_ABS, 16, 1)
+            self.assertEqual(s.held, {"L1", "Right"})
+            s.event(d.EV_ABS, 16, 0)
+            s.event(d.EV_KEY, 0x136, 0)
+            self.assertEqual(s.held, set())
+
+    def test_triggers(self):
+        s = self.state(self.USB, ranges={2: (0, 1023), 5: (0, 1023)})
+        s.event(d.EV_ABS, 2, 300)
+        self.assertEqual(s.held, set())
+        s.event(d.EV_ABS, 2, 900)
+        self.assertEqual(s.held, {"L2"})
+        s = self.state(self.BLUETOOTH, ranges={9: (0, 1023), 10: (0, 1023)})
+        s.event(d.EV_ABS, 2, 65535)  # (the right stick there)
+        self.assertEqual(s.held, set())
+        s.event(d.EV_ABS, 9, 1023)
+        self.assertEqual(s.held, {"R2"})
+
+    def test_top_button(self):
+        for vendor, name in ((0x045E, "X"), (0x054C, "Y")):
+            s = self.state(self.USB, vendor)
+            s.event(d.EV_KEY, 0x133, 1)
+            self.assertEqual(s.held, {name})
+
+    def test_find_pads(self):
+        import tempfile
+        pad = "7cdb000000000000 0 0 0 0"
+        devices = {"event3": ("045e", "02ea", "Xbox One S Controller", pad, "3003f"),
+                   "event4": ("28de", "1205", "Steam Deck", pad, "3003f"),
+                   "event5": ("28de", "11ff", "Microsoft X-Box 360 pad 0", pad, "3003f"),
+                   "event6": ("046d", "c52b", "Keyboard", "1000000000007 ff9f207ac14057ff", "0")}
+        with tempfile.TemporaryDirectory() as root:
+            for node, (vendor, product, name, key, ax) in devices.items():
+                for part, text in (("id/vendor", vendor), ("id/product", product), ("name", name),
+                                   ("capabilities/key", key), ("capabilities/abs", ax)):
+                    path = os.path.join(root, node, "device", part)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w") as f:
+                        f.write(text + "\n")
+            found = d.find_pads(root)
+        self.assertEqual([f[0] for f in found], ["event3", "event5"])
+        self.assertEqual(found[0][4], self.USB)
+
+    def pad(self, held, steam=False, heard=True):
+        class P:
+            pass
+        p = P()
+        p.steam, p.heard, p.state = steam, heard, self.state(self.USB)
+        p.state.held = set(held)
+        return p
+
+    def test_merge(self):
+        xbox, silent = self.pad({"L1"}), self.pad((), heard=False)
+        copy = self.pad({"A"}, steam=True)
+        self.assertEqual(d.merge({"Right"}, False, [xbox]), {"L1", "Right"})
+        self.assertEqual(d.merge((), True, [xbox, copy]), {"L1"}, "Steam's copy is ignored")
+        self.assertEqual(d.merge((), True, [copy]), set(), "only the Deck: ignored too")
+        self.assertEqual(d.merge((), True, [silent, copy]), {"A"}, "Steam keeps the real pad")
+        self.assertEqual(d.merge({"L4"}, False, [silent, copy]), {"L4"}, "a Deck press")
+
+    def test_reader(self):
+        """The whole reader on a stand-in device: press, let go, unplug in mid-press, plug in again."""
+        import tempfile
+        import time
+        seen = []
+        with tempfile.TemporaryDirectory() as folder:
+            node = os.path.join(folder, "event3")
+            os.mkfifo(node)
+            info = ("event3", 0x045E, 0x02EA, "Xbox", self.USB)
+            old, old_deck, old_init = d.find_pads, d.find_deck, d.Pad.__init__.__defaults__
+            d.find_pads, d.find_deck = lambda: [info], lambda: None
+            d.Pad.__init__.__defaults__ = (folder,)
+
+            def wait(test):
+                end = time.time() + 5
+                while not test() and time.time() < end:
+                    time.sleep(0.01)
+                self.assertTrue(test(), seen)
+
+            def send(w, *events):
+                os.write(w, b"".join(d.EVENT.pack(0, 0, *e) for e in events + ((0, 0, 0),)))
+
+            # (kept open for writing before the reader looks: an empty fifo reads as unplugged)
+            hold = os.open(node, os.O_RDWR)
+            r = d.PadReader(lambda h: seen.append(set(h)), lambda t: None)
+            try:
+                r.start()
+                wait(lambda: r.names() == ["Xbox"])
+                send(hold, (d.EV_KEY, 0x136, 1))
+                send(hold, (d.EV_ABS, 16, 1))
+                wait(lambda: seen[-1:] == [{"L1", "Right"}])
+                send(hold, (d.EV_ABS, 16, 0), (d.EV_KEY, 0x136, 0))
+                wait(lambda: seen[-1:] == [set()])
+                send(hold, (d.EV_KEY, 0x136, 1))
+                wait(lambda: seen[-1:] == [{"L1"}])
+                os.close(hold)
+                wait(lambda: seen[-1:] == [set()])
+                hold = os.open(node, os.O_RDWR)
+                wait(lambda: r.names() == ["Xbox"])
+                send(hold, (d.EV_KEY, 0x130, 1))
+                wait(lambda: seen[-1:] == [{"A"}])
+            finally:
+                r.stop()
+                r.join(3)
+                os.close(hold)
+                d.find_pads, d.find_deck = old, old_deck
+                d.Pad.__init__.__defaults__ = old_init
+
+
 class Settings(unittest.TestCase):
     def test_old_settings_move_to_buttons(self):
         old = {"combo": ["L1", "R1"], "channel": "target", "send": True}
