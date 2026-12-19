@@ -94,9 +94,23 @@ Turn the controller to move the mouse, like Steam Input's Gyro to Mouse, without
 - **Calibrate** if the mouse creeps by itself: lay the controller down for 2 seconds.
 - If Steam Input also has gyro on for that pad, turn one of them off.
 
+## Sync: one setup on a laptop and a handheld (from 3.12, Windows)
+
+The game carries its own action bars between PCs, but everything Controller Forever saves (binds, wheels, loadouts, layout, settings) stays on each PC. **Sync** shares it through a folder both devices have, like one in OneDrive or Dropbox.
+
+1. Put CF Voice on both devices.
+2. Open **Sync**, press **Choose** and pick the same shared folder on both. On the second one, pick which setup you want to keep.
+3. Play. Your setup is saved when you close WoW, and the other device picks it up while its WoW is closed.
+
+- The app has to be running (in the tray is fine), so turning Sync on also turns on Start with Windows.
+- **Give the cloud a moment:** open WoW on the other device once Sync shows a green dot. If a newer setup comes in while WoW is open, the app tells you: close WoW to get it.
+- **Both devices changed?** It asks which one you want. The setup that gets replaced is kept (the last 10, in `%APPDATA%\CFBackButtons\sync-backups`), and **Undo** brings it back.
+- Your layout comes along too, so buttons sit in the same spots on both screens.
+- It only copies `ControllerForever.lua` for each WoW account, only while WoW is closed. The saves go to the folder you pick and nowhere else.
+
 ## App
 
-The window has five pages on the left: **Voice**, **Chat**, **Back Buttons**, **Gyro Aim** and **App**. Hover a setting's name (or its ⓘ) for what it does.
+The window has six pages on the left: **Voice**, **Chat**, **Back Buttons**, **Gyro Aim**, **Sync** and **App**. Hover a setting's name (or its ⓘ) for what it does.
 
 - **Open with WoW:** the app waits in the tray and sleeps (mic, buttons and virtual controller off) until WoW is running. It wakes up when the game opens (on the taskbar, minimised) and goes back to the tray when the game closes. Turning it on also turns on Start with Windows: the app has to be running to see WoW start.
 - **Start with Windows:** the app opens hidden in the tray (icons by the clock) when you sign in.
@@ -132,7 +146,8 @@ The virtual controller needs two free drivers by Nefarius: **ViGEmBus** and **Hi
 ## Privacy
 
 - Speech is turned into text on your PC (CPU). Nothing you say is sent anywhere.
-- The only internet use is downloading the speech model you pick, once (from Hugging Face, or this project's GitHub release for Fast WoW), into `%APPDATA%\CFBackButtons\models`.
+- The only internet use is downloading the speech model you pick, once (from Hugging Face, or this project's GitHub release for Fast WoW), into `%APPDATA%\CFBackButtons\models`, and looking for updates on GitHub.
+- **Sync** is off until you turn it on. It saves your Controller Forever setup (character names included) in the folder you pick.
 - Settings: `%APPDATA%\CFBackButtons\config.json`. Logs for troubleshooting: `heard.log` and `talk_log.txt` in the same folder. Delete them any time.
 
 ## Problems

@@ -1515,6 +1515,207 @@ def main_window():
         gyro.start()
     globals_box["gyro"] = gyro
 
+    # ================= SYNC (3.12, owner 12-19: one setup on a laptop and a handheld) =================
+    import cf_sync
+    from tkinter import filedialog
+    ps = make_page("sync", "Sync", "\uE895")
+    sync_on = tk.BooleanVar(value=config.get("sync_on", False))
+    sync_box = {"accounts": None, "ask": None, "shown": None, "last": None, "undo": None, "found": None}
+    syncer = cf_sync.Sync(os.path.dirname(core.config_path()), cf_sync.device_name(), cf_wowwatch.wow_running)
+
+    def sync_where():
+        """(the watch's thread) the shared folder and the game's account folder, or None while off."""
+        if not config.get("sync_on") or not config.get("sync_folder"):
+            return None, None
+        if not sync_box["accounts"]:
+            sync_box["accounts"] = cf_sync.accounts_dir(config.get("sync_wow") or cf_sync.find_wow())
+        return config["sync_folder"], sync_box["accounts"]
+
+    watch = cf_sync.Watch(syncer, sync_where, lambda res, did: pads.out.put(("sync", res, did)),
+                          lambda head: pads.out.put(("sync_late", head)))
+
+    def sync_changed():
+        config["sync_on"] = bool(sync_on.get())
+        if config["sync_on"] and frozen and not autostart_var.get():
+            autostart_var.set(True)  # (it has to be running to see WoW close)
+            app_changed()
+        core.save_config(config)
+        sync_paint()
+        watch.now()
+
+    def sync_pick_folder():
+        start = config.get("sync_folder") or os.environ.get("OneDriveConsumer") or os.path.expanduser("~")
+        got = filedialog.askdirectory(parent=root, title="Pick the shared folder (the same one on both devices)",
+                                      initialdir=start, mustexist=True)
+        if not got:
+            return
+        got = os.path.normpath(got)
+        if cf_sync.accounts_dir(got):
+            status_var.set("That's inside the WoW folder. Pick one both devices share, like a folder in OneDrive.")
+            return
+        config["sync_folder"] = got
+        sync_box["ask"], sync_box["shown"], sync_box["last"] = None, None, None
+        sync_on.set(True)
+        sync_changed()
+
+    def sync_pick_wow():
+        got = filedialog.askdirectory(parent=root, title="Pick your World of Warcraft folder", mustexist=True,
+                                      initialdir=config.get("sync_wow") or sync_box["found"] or "C:/")
+        if not got:
+            return
+        if not cf_sync.accounts_dir(got):
+            status_var.set("No WoW Forever settings in there. Pick the World of Warcraft folder, and log in once first.")
+            return
+        config["sync_wow"], sync_box["accounts"] = os.path.normpath(got), None
+        core.save_config(config)
+        sync_paint()
+        watch.now()
+
+    b = group(ps, "One setup on two devices")
+    cf_ui.toggle_row(b, C, art, "Sync my setup", sync_on, sync_changed,
+                     "Your Controller Forever binds, wheels, loadouts, layout and settings, for all your characters. "
+                     "Saved to the shared folder when you close WoW; the other device picks it up while its WoW is closed.")
+    f, right = cf_ui.row(b, C, "Shared folder", "A folder both devices have, like one in OneDrive or Dropbox. Pick the same one on both.")
+    ttk.Button(right, text="Choose", style="Ghost.TButton", command=sync_pick_folder).pack(side="right")
+    sync_folder_l = label(f.left, "", fg=C["dim"], font=("Segoe UI", 9))
+    sync_folder_l.pack(anchor="w")
+    f, right = cf_ui.row(b, C, "WoW folder", "Found by itself. Change it if it's the wrong one.")
+    ttk.Button(right, text="Change", style="Ghost.TButton", command=sync_pick_wow).pack(side="right")
+    sync_wow_l = label(f.left, "", fg=C["dim"], font=("Segoe UI", 9))
+    sync_wow_l.pack(anchor="w")
+
+    sync_rest = tk.Frame(ps, bg=C["bg"])
+    sync_rest.pack(fill="x")
+    ask_edge = tk.Frame(sync_rest, bg=C["gold"])
+    ask_card = tk.Frame(ask_edge, bg=C["pan"])
+    ask_card.pack(fill="x", padx=1, pady=1)
+    ask_title = label(ask_card, "", font=("Segoe UI Semibold", 12))
+    ask_title.pack(anchor="w", padx=14, pady=(12, 2))
+    ask_text = label(ask_card, "", fg=C["mut"], wraplength=int(540 * S))
+    ask_text.pack(anchor="w", padx=14)
+    ask_row = tk.Frame(ask_card, bg=C["pan"])
+    ask_row.pack(anchor="w", padx=14, pady=(10, 12))
+    ask_other = ttk.Button(ask_row, style="Accent.TButton", command=lambda: sync_answer(True))
+    ask_other.pack(side="left")
+    ask_this = ttk.Button(ask_row, style="Ghost.TButton", command=lambda: sync_answer(False))
+    ask_this.pack(side="left", padx=8)
+    b = group(sync_rest, "Right now")
+    f, right = cf_ui.row(b, C, "")
+    sync_dot = tk.Label(f.line, text="\u25cf", fg=C["dim"], bg=b["bg"], font=("Segoe UI", 10))
+    sync_dot.pack(side="left", before=f.title)
+    f.title.pack_configure(padx=(8, 0))
+    sync_now_l = f.title
+    ttk.Button(right, text="Check now", style="Ghost.TButton", command=lambda: watch.now()).pack(side="right")
+    f, right = cf_ui.row(b, C, "Undo", "Puts back the setup this device had before the last one came in. "
+                                       "The other device gets it too.")
+    undo_btn = ttk.Button(right, text="Undo the last one", style="Ghost.TButton", command=lambda: sync_undo())
+    undo_btn.pack(side="right")
+    undo_l = label(f.left, "", fg=C["dim"], font=("Segoe UI", 9))
+    undo_l.pack(anchor="w")
+    label(ps, "Put CF Voice on both devices, turn this on and pick the same folder.", fg=C["dim"],
+          font=("Segoe UI", 9)).pack(anchor="w", padx=28, pady=(12, 0))
+    tk.Frame(ps, bg=C["bg"], height=int(18 * S)).pack(fill="x")
+
+    def sync_paint(text=None, color=None):
+        sync_folder_l.configure(text=cf_sync.short(config.get("sync_folder") or "Not picked yet"))
+        if not config.get("sync_wow") and not sync_box["found"]:
+            sync_box["found"] = cf_sync.find_wow()
+        sync_wow_l.configure(text=cf_sync.short(config.get("sync_wow") or sync_box["found"] or "Not found: press Change"))
+        if not config.get("sync_on"):
+            text, color, sync_box["ask"] = "Off", C["dim"], None
+        elif not config.get("sync_folder"):
+            text, color = "Pick a shared folder to start", C["gold"]
+        sync_now_l.configure(text=text or "Checking...")
+        sync_dot.configure(fg=color or C["gold"])
+        if sync_box["ask"]:
+            ask_edge.pack(fill="x", padx=26, pady=(16, 0), before=sync_rest.winfo_children()[1])
+        else:
+            ask_edge.pack_forget()
+        have = []
+        if config.get("sync_on") and sync_box["accounts"] and os.path.isdir(sync_box["accounts"]):
+            for a in cf_sync.Sync.accounts_here(sync_box["accounts"]):
+                have += [(n, a) for n in syncer.backups(a)[:1]]
+        sync_box["undo"] = max(have)[1] if have else None
+        undo_btn.state(["!disabled" if have else "disabled"])
+        undo_l.configure(text="Your earlier setup is kept" if have else "Nothing to undo")
+
+    def sync_answer(other):
+        a = sync_box["ask"]
+        if a:
+            sync_box["ask"], sync_box["shown"] = None, None
+            sync_paint("Working...")
+            watch.now(lambda s, folder, acc: s.choose(folder, acc, a, other))
+
+    def sync_undo():
+        a = sync_box["undo"]
+        if a:
+            sync_paint("Working...")
+            watch.now(lambda s, folder, acc: s.undo(acc, a))
+
+    def sync_result(res, did):
+        """What the watch found, as one line (and the question card when the player has to pick)."""
+        if not config.get("sync_on"):
+            return
+        found = dict(res)
+        if did and did[0] in ("got", "sent"):
+            found["answer"] = did
+        elif did and did[0] == "undone":
+            sync_box["last"] = "Your earlier setup is back"
+        elif did and did[0] == "error":
+            status_var.set(did[1])
+        kinds = {k for k, _ in res.values()}
+        if "playing" not in kinds and status_var.get().endswith("Close WoW to get it"):
+            status_var.set("")
+        asks = [(a, d) for a, (k, d) in res.items() if k == "ask"]
+        heads = [d for k, d in res.values() if k in ("same", "sent", "got")]
+        for a, (k, d) in found.items():
+            if k in ("got", "sent"):
+                core.note("sync %s: %s (%s)" % (a, k, d["id"]))
+            if k == "got":
+                sync_box["last"] = "Got the setup from %s (%s)" % (d["device"], cf_sync.when(d["time"]))
+            elif k == "sent" and not (did and did[0] == "undone"):
+                sync_box["last"] = "Saved for your other device (%s)" % cf_sync.when(d["time"])
+        sync_box["ask"] = asks[0][0] if asks else None
+        if asks:
+            a, q = asks[0]
+            o, small = q["other"], q["why"] == "small"
+            many = "  \u00b7  account %s" % a if len(res) > 1 else ""
+            ask_title.configure(text={"first": "Which setup do you want on both devices?",
+                                      "both": "Both devices changed. Which setup do you want?",
+                                      "small": "This device's setup got a lot smaller. Keep it?"}[q["why"]] + many)
+            ask_text.configure(text=("The one you had before is from %s. It's still in the shared folder." if small else
+                                     "The other one is from %s. If you use it, this device's own setup is kept as a backup, "
+                                     "so Undo can bring it back.") % (o["device"] + ", " + cf_sync.when(o["time"])))
+            ask_other.configure(text="Bring back the old one" if small else "Use the one from %s" % o["device"])
+            ask_this.configure(text="Keep this one" if small else "Use this device's")
+            ask_this.state(["!disabled" if q["here"] else "disabled"])
+            sync_paint("Waiting for your answer", C["gold"])
+            key = (a, q["why"], o["id"])
+            if sync_box["shown"] != key:
+                sync_box["shown"] = key
+                show_page("sync")  # (WoW is closed here: the question may come up in front)
+                root.deiconify()
+                root.lift()
+        elif "error" in kinds:
+            sync_paint(next(d for k, d in res.values() if k == "error"), C["red"])
+        elif "playing" in kinds:
+            sync_paint("WoW is open: your setup is saved when you close it", C["blue"])
+        elif "waiting" in kinds:
+            sync_paint("A setup is still downloading. Wait for it before you open WoW", C["gold"])
+        elif heads:
+            h = max(heads, key=lambda h: h["time"])
+            sync_paint(sync_box["last"] or "In sync: from %s, %s" % (h["device"], cf_sync.when(h["time"])), C["grn"])
+        else:
+            sync_paint("No Controller Forever setup here yet. Log in with the addon once", C["gold"])
+
+    def sync_late(head):
+        text = "A newer setup from %s just came in. Close WoW to get it" % head["device"]
+        core.note("sync: " + text)
+        status_var.set(text)
+        strip.show(text, 8)
+
+    globals_box["sync"], globals_box["sync_late"] = sync_result, sync_late
+
     # ================= APP =================
     import cf_tray
     pa = make_page("app", "App", "\uE713")
@@ -1555,6 +1756,8 @@ def main_window():
     label(pa, "Keep the app open while you play: minimised or in the tray is fine.", fg=C["dim"],
           font=("Segoe UI", 9)).pack(anchor="w", padx=28, pady=(12, 0))
     tk.Frame(pa, bg=C["bg"], height=int(18 * S)).pack(fill="x")
+    sync_paint()
+    watch.start()
 
     wow_box = {"awake": None}
 
@@ -1934,6 +2137,8 @@ def main_window():
                     globals_box["chord_learned"](msg[1], msg[2], msg[3], msg[4], msg[5])
                 elif msg[0] == "learned" and msg[6] == "gyro":
                     globals_box["gyro_learned"](msg[1], msg[2], msg[3], msg[4], msg[5])
+                elif msg[0] in ("sync", "sync_late"):
+                    globals_box[msg[0]](*msg[1:])
                 elif msg[0] == "held":
                     globals_box["chip_held"](msg[1], msg[2], msg[3], msg[4])
                 elif msg[0] == "learned":
@@ -1996,6 +2201,7 @@ def main_window():
             voice.set_always(False)
         except Exception:
             pass
+        watch.stopping = True
         pads.stopping = True
         pads.join(timeout=1)
         if "vpad_stop" in globals_box and config.get("virtual_pad"):
