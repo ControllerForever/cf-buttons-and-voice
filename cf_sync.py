@@ -5,12 +5,16 @@ PC keeps to itself: _forever_\\WTF\\Account\\<account>\\SavedVariables\\Controll
 This shares that file through a folder both devices have (OneDrive, Dropbox, a network folder).
 
 How it stays safe:
-- Only ever touches that file while WoW is closed: the game reads it at login and writes it over on
-  the way out, so a swap under a running game would be lost without a word.
+- Only ever changes that file while WoW is closed: the game reads it at login and writes it over on
+  the way out, so a swap under a running game would be lost without a word. While WoW runs it only
+  reads: what the game wrote at a logout or /reload is sent right away.
+- A small note says which device has WoW open, so the other one can warn.
 - Every save is a file of its own in the shared folder (never written over), and says which save it
   came from. Two saves from the same one = both devices changed: the player is asked, nothing is guessed.
 - A save is only used once it is all there (its fingerprint matches) and looks like a setup file.
-- What was here goes into a backup first (the last 10), and Undo puts it back.
+- What was here goes into a backup first (the last 30), and Undo or Earlier Setups puts it back. The
+  setup a device had before it ever synced is kept for good.
+- A setup made with a newer Controller Forever isn't loaded until this device has that version too.
 """
 import gzip
 import hashlib
@@ -25,7 +29,11 @@ import uuid
 
 FILE = "ControllerForever.lua"
 EXT = ".cfsetup"
-KEEP = 10            # saves kept in the shared folder / backups kept here, per account
+KEEP = 10            # saves kept in the shared folder, per account
+BACKUPS = 30         # backups kept on this device, per account (and the first one, for good)
+FIRST = "before-sync-"
+SHELF = "Controller Forever Sync"
+NOTE_LIFE = 3 * 86400  # seconds a "WoW is open here" note counts
 PATIENCE = 600       # seconds a half-downloaded save is waited for before it is left out
 MAX_SIZE = 64 * 1024 * 1024
 
@@ -59,6 +67,41 @@ def looks_right(raw):
     return depth == 0 and {b"ControllerForeverDB", b"ControllerForeverSlotsDB"} <= seen
 
 
+def names_in(raw):
+    """(pure) The characters in a setup, each once: ["Diail", "Junior", ...]."""
+    path, out = [], []
+    for line in raw.split(b"\n"):
+        s = line.strip()
+        if s.startswith(b"}"):
+            path = path[:-1]
+        elif s.endswith(b"{"):
+            path.append(s)
+            if len(path) == 3 and path[1].startswith(b'["__chars"]'):
+                m = re.match(rb'^\["([^"-]+)-', s)
+                name = m and m.group(1).decode("utf-8", "replace")
+                if name and name not in out:
+                    out.append(name)
+    return out
+
+
+def addon_version(accounts):
+    """The Controller Forever version installed next to this account folder ("3.9.75"), or None."""
+    toc = os.path.join(os.path.dirname(os.path.dirname(accounts)), "Interface", "AddOns", "ControllerForever",
+                       "ControllerForever.toc")
+    try:
+        with open(toc, encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^## Version:\s*(\S+)", f.read(), re.M)
+            return m and m.group(1)
+    except OSError:
+        return None
+
+
+def older(a, b):
+    """(pure) Version a comes before version b. Unknown versions are never older."""
+    na, nb = ([int(x) for x in re.findall(r"\d+", str(v or ""))] for v in (a, b))
+    return bool(na and nb and na < nb)
+
+
 def write_whole(path, raw):
     """All of it or nothing: next to the file first, then swapped in."""
     tmp = path + ".cfsync.tmp"
@@ -84,6 +127,42 @@ def accounts_dir(wow):
             return None
         p = up
     return None
+
+
+def tidy_pick(folder):
+    """(pure) Our own folder (or one in it) picked by hand means the one it is in."""
+    parts = os.path.normpath(folder).split(os.sep)
+    if SHELF in parts:
+        parts = parts[:parts.index(SHELF)]
+    out = os.sep.join(parts)
+    return out + os.sep if out.endswith(":") else out
+
+
+def my_cloud():
+    """("OneDrive", its folder) or ("Dropbox", ...) on this PC, or None. A work OneDrive is never offered."""
+    d = os.environ.get("OneDriveConsumer")
+    if d and os.path.isdir(d):
+        return "OneDrive", os.path.normpath(d)
+    for base in (os.environ.get("LOCALAPPDATA"), os.environ.get("APPDATA")):
+        try:
+            with open(os.path.join(base or "", "Dropbox", "info.json"), encoding="utf-8") as f:
+                d = json.load(f)["personal"]["path"]
+            if os.path.isdir(d):
+                return "Dropbox", os.path.normpath(d)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return None
+
+
+def cloud_kind(folder):
+    """(pure) What shares this folder, as far as its path tells, or None."""
+    p = str(folder or "").lower()
+    for word, name in (("onedrive", "OneDrive"), ("dropbox", "Dropbox"), ("google drive", "Google Drive"),
+                       ("my drive", "Google Drive"), ("icloud", "iCloud"), ("nextcloud", "Nextcloud"),
+                       ("syncthing", "Syncthing")):
+        if word in p:
+            return name
+    return "a network folder" if p.startswith("\\\\") else None
 
 
 def find_wow():
@@ -123,7 +202,7 @@ class Shelf:
     """One account's saves in the shared folder."""
 
     def __init__(self, folder, account, clock=time.time):
-        self.dir = os.path.join(folder, "Controller Forever Sync", shelf_name(account))
+        self.dir = os.path.join(folder, SHELF, shelf_name(account))
         self.clock = clock
         self.known = {}   # file name -> head (a save never changes, so it is read once)
         self.late = {}    # file name -> first time it couldn't be read
@@ -178,11 +257,11 @@ class Shelf:
     def setup(self, head):
         return self._read(head["file"])[1]
 
-    def add(self, raw, parents, device):
+    def add(self, raw, parents, device, cf=None):
         os.makedirs(self.dir, exist_ok=True)
         now = self.clock()
         head = {"id": uuid.uuid4().hex[:12], "parents": list(parents), "hash": fingerprint(raw), "time": now,
-                "device": device, "size": len(raw), "v": 1}
+                "device": device, "size": len(raw), "names": names_in(raw)[:40], "cf": cf, "v": 1}
         name = "%s-%s%s" % (time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)), head["id"], EXT)
         write_whole(os.path.join(self.dir, name),
                     json.dumps(head).encode("utf-8") + b"\n" + gzip.compress(raw, 6))
@@ -238,7 +317,7 @@ class Sync:
 
     def _start(self, folder):
         if self.state.get("folder") != folder:  # (another shared folder: a fresh start)
-            self.state = {"folder": folder, "accounts": {}}
+            self.state = {"folder": folder, "accounts": {}, "me": self.state.get("me")}
             self.shelves = {}
 
     def _shelf(self, folder, account):
@@ -272,6 +351,7 @@ class Sync:
             if self.playing():
                 return {"": ("playing", "")}
             self._start(folder)
+            self._note(folder, False)
             out = {}
             for a in self.accounts_here(accounts):
                 try:
@@ -287,9 +367,13 @@ class Sync:
     def _one(self, folder, accounts, account):
         path = self.file_of(accounts, account)
         raw = self._local(path)
+        self.cf = addon_version(accounts)
+        self._keep_first(account, raw)
         shelf = self._shelf(folder, account)
         saves = shelf.saves()
         tops = shelf.newest(saves)
+        if not self.state.get("met") and any(h["device"] != self.device for h in saves.values()):
+            self.state["met"] = True
         mine = self.state["accounts"].get(account)
         if raw is None and not tops:
             return None  # (an account that never had Controller Forever)
@@ -297,7 +381,7 @@ class Sync:
             return ("error", "This device's setup file looks damaged, so it isn't shared")
         here = fingerprint(raw) if raw is not None else None
         if not tops:
-            head = shelf.add(raw, [], self.device)
+            head = shelf.add(raw, [], self.device, self.cf)
             self._remember(account, head, raw)
             return ("sent", head)
         if here in [t["hash"] for t in tops] and len({t["hash"] for t in tops}) == 1:
@@ -305,25 +389,28 @@ class Sync:
                 self._remember(account, tops[0], raw)
             return ("same", tops[0])
         if raw is None:
-            return self._get(shelf, tops[0], path, None, account) if len(tops) == 1 else ("ask", self._question(tops, mine, None))
+            return self._get(shelf, tops[0], path, None, account) if len(tops) == 1 else ("ask", self._question(tops, mine, None, path))
         if not mine or len(tops) > 1:
-            return ("ask", self._question(tops, mine, raw))
+            return ("ask", self._question(tops, mine, raw, path))
         changed = here != mine["hash"]
         if tops[0]["id"] == mine["base"]:
             if len(raw) < mine["size"] * 0.4:  # (a wiped setup must not wipe the other device too)
-                return ("ask", dict(self._question(tops, None, raw), why="small"))
-            head = shelf.add(raw, [tops[0]["id"]], self.device)
+                return ("ask", dict(self._question(tops, None, raw, path), why="small"))
+            head = shelf.add(raw, [tops[0]["id"]], self.device, self.cf)
             self._remember(account, head, raw)
             return ("sent", head)
         if changed:
-            return ("ask", self._question(tops, mine, raw))
+            return ("ask", self._question(tops, mine, raw, path))
         return self._get(shelf, tops[0], path, raw, account)
 
-    def _question(self, tops, mine, raw):
+    def _question(self, tops, mine, raw, path):
         other = next((t for t in tops if not mine or t["id"] != mine["base"]), tops[0])
-        return {"why": "first" if not mine else "both", "other": other, "here": raw is not None}
+        here = raw is not None and {"device": self.device, "time": os.path.getmtime(path), "size": len(raw), "names": names_in(raw)}
+        return {"why": "first" if not mine else "both", "other": other, "here": here or None}
 
     def _get(self, shelf, head, path, raw, account):
+        if older(self.cf, head.get("cf")):  # (an older addon reading a newer one's file could spoil it)
+            return ("old", dict(head, mine=self.cf))
         new = shelf.setup(head)
         if not looks_right(new):
             return ("error", "The other device's setup looks damaged, so it isn't used")
@@ -335,6 +422,65 @@ class Sync:
         write_whole(path, new)
         self._remember(account, head, new)
         return ("got", head)
+
+    def _note(self, folder, on):
+        """WoW is open on this device (a small file in the shared folder), or not any more."""
+        if not self.state.get("me"):
+            self.state["me"] = uuid.uuid4().hex[:8]
+            self._save()
+        p = os.path.join(folder, SHELF, "open-%s.json" % self.state["me"])
+        try:
+            if not on:
+                if os.path.exists(p):
+                    os.remove(p)
+            elif not os.path.exists(p):
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                write_whole(p, json.dumps({"device": self.device, "time": self.clock()}).encode("utf-8"))
+        except OSError:
+            pass
+
+    def others(self, folder):
+        """The other devices with WoW open, as far as the shared folder knows: [{device, time}]."""
+        out, d = [], os.path.join(folder, SHELF)
+        try:
+            names = [n for n in os.listdir(d) if n.startswith("open-") and n.endswith(".json")]
+        except OSError:
+            return out
+        for n in names:
+            if n == "open-%s.json" % self.state.get("me"):
+                continue
+            try:
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    e = json.load(f)
+                if isinstance(e["device"], str) and 0 <= self.clock() - e["time"] + 600 < NOTE_LIFE:
+                    out.append(e)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        return out
+
+    def while_playing(self, folder, accounts):
+        """WoW is open: says so in the shared folder, and sends what the game wrote at a logout or
+        /reload. Only reads here; anything that needs an answer waits until WoW is closed."""
+        sent = []
+        with self.lock:
+            if self.state.get("folder") != folder or not os.path.isdir(folder) or not accounts:
+                return sent
+            self._note(folder, True)
+            self.cf = addon_version(accounts)
+            for a, mine in list(self.state["accounts"].items()):
+                try:
+                    raw = self._local(self.file_of(accounts, a))
+                    if raw is None or fingerprint(raw) == mine["hash"] or len(raw) < mine["size"] * 0.4 or not looks_right(raw):
+                        continue
+                    shelf = self._shelf(folder, a)
+                    tops = shelf.newest(shelf.saves())
+                    if [t["id"] for t in tops] == [mine["base"]]:
+                        head = shelf.add(raw, [mine["base"]], self.device, self.cf)
+                        self._remember(a, head, raw)
+                        sent.append(head)
+                except (Waiting, OSError):
+                    pass
+        return sent
 
     def newer(self, folder, accounts):
         """While WoW runs (only reads): a save from the other device this one hasn't got, or None."""
@@ -360,21 +506,23 @@ class Sync:
             self._start(folder)
             path = self.file_of(accounts, account)
             raw = self._local(path)
+            self.cf = addon_version(accounts)
+            self._keep_first(account, raw)
             shelf = self._shelf(folder, account)
             try:
                 tops = shelf.newest(shelf.saves())
                 if not tops:
                     return ("error", "The other setup is gone from the shared folder")
                 if other:
-                    got = self._get(shelf, self._question(tops, self.state["accounts"].get(account), raw)["other"],
+                    got = self._get(shelf, self._question(tops, self.state["accounts"].get(account), raw, path)["other"],
                                     path, raw, account)
                     if got[0] == "got" and len(tops) > 1:
                         new = self._local(path)
-                        self._remember(account, shelf.add(new, [t["id"] for t in tops], self.device), new)
+                        self._remember(account, shelf.add(new, [t["id"] for t in tops], self.device, self.cf), new)
                     return got
                 if raw is None or not looks_right(raw):
                     return ("error", "This device has no setup to share")
-                head = shelf.add(raw, [t["id"] for t in tops], self.device)
+                head = shelf.add(raw, [t["id"] for t in tops], self.device, self.cf)
                 self._remember(account, head, raw)
                 return ("sent", head)
             except Waiting:
@@ -388,9 +536,34 @@ class Sync:
 
     def backups(self, account):
         try:
-            return sorted((n for n in os.listdir(self._shed(account)) if n.endswith(".lua")), reverse=True)
+            return sorted((n for n in os.listdir(self._shed(account)) if n.endswith(".lua") and not n.startswith(FIRST)),
+                          reverse=True)
         except FileNotFoundError:
             return []
+
+    def _keep_first(self, account, raw):
+        """The setup from before this device ever synced: kept once, never cleared."""
+        d = self._shed(account)
+        if raw is None or (os.path.isdir(d) and any(n.startswith(FIRST) for n in os.listdir(d))):
+            return
+        os.makedirs(d, exist_ok=True)
+        write_whole(os.path.join(d, FIRST + time.strftime("%Y%m%d-%H%M%S", time.localtime(self.clock())) + ".lua"), raw)
+
+    def earlier(self, account):
+        """What can be put back, newest first: [{name, time, size, names, first}]."""
+        d, out = self._shed(account), []
+        try:
+            names = sorted(n for n in os.listdir(d) if n.endswith(".lua"))
+        except FileNotFoundError:
+            return []
+        for n in names:
+            try:
+                t = time.mktime(time.strptime(n.replace(FIRST, "")[:15], "%Y%m%d-%H%M%S"))
+                raw = self._local(os.path.join(d, n))
+                out.append({"name": n, "time": t, "size": len(raw), "names": names_in(raw), "first": n.startswith(FIRST)})
+            except (ValueError, OSError, TypeError):
+                pass
+        return sorted(out, key=lambda e: (not e["first"], e["name"]), reverse=True)
 
     def _backup(self, account, raw):
         d = self._shed(account)
@@ -401,7 +574,7 @@ class Sync:
             n += 1
             full = os.path.join(d, "%s-%02d.lua" % (name, n))
         write_whole(full, raw)
-        for old in self.backups(account)[KEEP:]:
+        for old in self.backups(account)[BACKUPS:]:
             os.remove(os.path.join(d, old))
 
     def undo(self, accounts, account):
@@ -412,15 +585,24 @@ class Sync:
             names = self.backups(account)
             if not names:
                 return ("error", "Nothing to undo")
+        return self.put_back(accounts, account, names[0], spend=True)
+
+    def put_back(self, accounts, account, name, spend=False):
+        """One earlier setup comes back; the one here now is backed up first."""
+        with self.lock:
+            if self.playing():
+                return ("playing", "")
             try:
-                old = os.path.join(self._shed(account), names[0])
+                old = os.path.join(self._shed(account), os.path.basename(name))
                 raw = self._local(old)
+                if raw is None or not looks_right(raw):
+                    return ("error", "That earlier setup can't be read")
                 path = self.file_of(accounts, account)
                 now = self._local(path)
                 if now is not None:
                     self._backup(account, now)
                 write_whole(path, raw)
-                if os.path.exists(old):
+                if spend and os.path.exists(old):
                     os.remove(old)
                 return ("undone", "")
             except OSError as err:
@@ -428,13 +610,16 @@ class Sync:
 
 
 class Watch(threading.Thread):
-    """Looks every few seconds; tell(results, did) / late(head) are called from this thread."""
+    """Looks every few seconds; tell(results, did, others with WoW open) and say(what, details) are
+    called from this thread. what: "late" = a newer setup came in under a running game, "open" = WoW
+    was opened here while another device has it open."""
     EVERY, SETTLE = 10, 4
 
-    def __init__(self, sync, where, tell, late):
+    def __init__(self, sync, where, tell, say):
         threading.Thread.__init__(self, daemon=True)
-        self.sync, self.where, self.tell, self.late = sync, where, tell, late
+        self.sync, self.where, self.tell, self.say = sync, where, tell, say
         self.wake, self.stopping, self.jobs, self.told = threading.Event(), False, [], None
+        self.warned = None
 
     def now(self, job=None):
         """Look right away; job(sync, folder, accounts) runs first (an answer, Undo)."""
@@ -455,20 +640,26 @@ class Watch(threading.Thread):
                     was = playing
                     if playing:
                         self.jobs = []
-                        self.tell({"": ("playing", "")}, None)
+                        others = self.sync.others(folder)
+                        if others and self.warned != others[0]["time"]:
+                            self.warned = others[0]["time"]
+                            self.say("open", others[0])
+                        sent = self.sync.while_playing(folder, accounts)
+                        self.tell({"": ("playing", sent[0] if sent else "")}, None, others)
                         head = self.sync.newer(folder, accounts)
                         if head and head["id"] != self.told:
                             self.told = head["id"]
-                            self.late(head)
+                            self.say("late", head)
                         wait = 4
                     elif time.time() - closed_at >= self.SETTLE:
                         did = None
                         while self.jobs:
                             did = self.jobs.pop(0)(self.sync, folder, accounts)
-                        self.tell(self.sync.look(folder, accounts), did)
+                        self.warned = None
+                        self.tell(self.sync.look(folder, accounts), did, self.sync.others(folder))
                         wait = self.EVERY
             except Exception as err:  # (never ends the watch)
-                self.tell({"": ("error", "%s: %s" % (type(err).__name__, err))}, None)
+                self.tell({"": ("error", "%s: %s" % (type(err).__name__, err))}, None, [])
             self.wake.wait(wait)
             self.wake.clear()
 
@@ -476,6 +667,18 @@ class Watch(threading.Thread):
 def device_name():
     import platform
     return os.environ.get("COMPUTERNAME") or platform.node() or "this device"
+
+
+def about(side):
+    """(pure) One side of the question: "today 14:05, 840 KB, Diail, Junior"."""
+    names = side.get("names") or []
+    who = ", ".join(names[:4]) + (" and %d more" % (len(names) - 4) if len(names) > 4 else "")
+    return ", ".join(x for x in (when(side["time"]), "%d KB" % max(1, round(side["size"] / 1024)), who) if x)
+
+
+def nearly_empty(a, b):
+    """(pure) a is tiny next to b: most likely a fresh setup nobody wants to keep."""
+    return bool(a and b and a["size"] < b["size"] * 0.4)
 
 
 def short(path, room=58):

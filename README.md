@@ -98,15 +98,19 @@ Turn the controller to move the mouse, like Steam Input's Gyro to Mouse, without
 
 The game carries its own action bars between PCs, but everything Controller Forever saves (binds, wheels, loadouts, layout, settings) stays on each PC. **Sync** shares it through a folder both devices have, like one in OneDrive or Dropbox.
 
-1. Put CF Voice on both devices.
-2. Open **Sync**, press **Choose** and pick the same shared folder on both. On the second one, pick which setup you want to keep.
-3. Play. Your setup is saved when you close WoW, and the other device picks it up while its WoW is closed.
+1. Put CF Voice on both devices and open **Sync**.
+2. **OneDrive (easiest, it comes with Windows):** sign in with the same Microsoft account on both, then press **Use my OneDrive** on both. **Dropbox / Google Drive:** press **Choose** on both and pick the same folder inside it. Don't pick your WoW folder.
+3. On the second device it asks which setup you want on both.
 
+- **Before you switch devices:** log out or close WoW on the first one, then wait for the green dot on the other. A handheld that sleeps with WoW open may not have sent its changes yet.
+- Your setup is saved when you log out, /reload or close WoW. The other device picks it up while its WoW is closed.
+- It warns you when WoW is still open on the other device, and when a newer setup comes in while you play (close WoW to get it).
 - The app has to be running (in the tray is fine), so turning Sync on also turns on Start with Windows.
-- **Give the cloud a moment:** open WoW on the other device once Sync shows a green dot. If a newer setup comes in while WoW is open, the app tells you: close WoW to get it.
-- **Both devices changed?** It asks which one you want. The setup that gets replaced is kept (the last 10, in `%APPDATA%\CFBackButtons\sync-backups`), and **Undo** brings it back.
+- **Both devices changed?** It asks which one you want. It shows the date, size and characters of each, and warns you if one looks nearly empty.
+- **Nothing is lost:** every setup a sync replaces is kept on that device (the last 30), and the one from before you turned Sync on is kept for good. **Earlier setups** puts any of them back. They're in `%APPDATA%\CFBackButtons\sync-backups`.
+- **Different Controller Forever versions:** a setup from a newer version isn't loaded until you update the addon on that device too.
 - Your layout comes along too, so buttons sit in the same spots on both screens.
-- It only copies `ControllerForever.lua` for each WoW account, only while WoW is closed. The saves go to the folder you pick and nowhere else.
+- It only copies `ControllerForever.lua` for each WoW account, and only changes it while WoW is closed. The saves go to the folder you pick and nowhere else.
 
 ## App
 

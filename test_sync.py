@@ -137,6 +137,55 @@ class TwoDevices(unittest.TestCase):
         self.playing["B"] = False
         self.assertEqual(self.look("B")[0], "got")
 
+    def test_sent_at_logout_while_playing(self):
+        self.linked()
+        self.playing["A"] = True
+        mid = lambda: self.s["A"].while_playing(self.cloud, self.acc["A"])
+        self.assertEqual(mid(), [])
+        self.play("A", "logged out")
+        self.assertEqual(len(mid()), 1)
+        self.assertEqual(mid(), [])
+        self.assertEqual(self.look("B")[0], "got")
+        self.assertEqual(self.has("B"), lua("logged out"))
+        self.play("A", "tiny", 0)  # (a wiped one waits for the question)
+        self.assertEqual(mid(), [])
+        self.play("B", "from b"); self.look("B")
+        self.play("A", "both now")
+        self.assertEqual(mid(), [])  # (so does a fork)
+        self.assertEqual(self.has("A"), lua("both now"))
+        self.playing["A"] = False
+        self.assertEqual(self.look("A")[0], "ask")
+
+    def test_open_note(self):
+        self.linked()
+        others = lambda n: [e["device"] for e in self.s[n].others(self.cloud)]
+        self.assertEqual((others("A"), others("B")), ([], []))
+        self.playing["A"] = True
+        self.s["A"].while_playing(self.cloud, self.acc["A"])
+        self.assertEqual((others("A"), others("B")), ([], ["A"]))
+        self.now[0] += cf_sync.NOTE_LIFE + 700  # (an old one stops counting)
+        self.assertEqual(others("B"), [])
+        self.now[0] -= cf_sync.NOTE_LIFE
+        self.playing["A"] = False
+        self.look("A")
+        self.assertEqual(others("B"), [])
+
+    def test_met(self):
+        self.play("A", "one"); self.look("A"); self.look("A")
+        self.assertFalse(self.s["A"].state.get("met"))
+        self.look("B")
+        self.assertTrue(self.s["B"].state.get("met"))
+        self.play("B", "two"); self.look("B"); self.look("A")
+        self.assertTrue(self.s["A"].state.get("met"))
+
+    def test_picked_folder(self):
+        j = os.path.join
+        self.assertEqual(cf_sync.tidy_pick(j("C:" + os.sep, "x", cf_sync.SHELF, "77_1")), j("C:" + os.sep, "x"))
+        self.assertEqual(cf_sync.tidy_pick(j("C:" + os.sep, "x")), j("C:" + os.sep, "x"))
+        self.assertEqual(cf_sync.cloud_kind("C:/Users/a/OneDrive/Games"), "OneDrive")
+        self.assertIsNone(cf_sync.cloud_kind("C:/Users/a/Desktop"))
+        self.assertEqual(cf_sync.cloud_kind("\\\\nas\\games"), "a network folder")
+
     def test_wow_opens_mid_swap(self):
         self.linked()
         self.play("A", "new"); self.look("A")
@@ -198,7 +247,57 @@ class TwoDevices(unittest.TestCase):
             a, b = ("A", "B") if i % 2 else ("B", "A")
             self.play(a, "n%d" % i); self.look(a); self.assertEqual(self.look(b)[0], "got")
         self.assertEqual(len(self.saves()), cf_sync.KEEP)
-        self.assertEqual(len(self.s["B"].backups("77#1")), cf_sync.KEEP)
+        self.assertEqual(len(self.s["B"].backups("77#1")), 12)  # (one for each time A's came in)
+
+    def test_own_setup_is_never_lost(self):
+        """The laptop's big setup, an almost empty one on the handheld, and the wrong answer."""
+        self.play("A", "months of work", 5000); self.look("A")
+        self.play("B", "fresh", 10)
+        q = self.look("B")[1]
+        self.assertTrue(cf_sync.nearly_empty(q["here"], q["other"]))
+        self.assertFalse(cf_sync.nearly_empty(q["other"], q["here"]))
+        self.choose("B", False)  # (oops: the empty one wins)
+        self.assertEqual(self.look("A")[0], "got")
+        self.assertEqual(self.has("A"), lua("fresh", 10))
+        for i in range(40):  # (and weeks go by)
+            a, b = ("A", "B") if i % 2 else ("B", "A")
+            self.play(a, "n%d" % i); self.look(a); self.look(b)
+        self.assertLessEqual(len(self.s["A"].backups("77#1")), cf_sync.BACKUPS)
+        old = self.s["A"].earlier("77#1")
+        self.assertTrue(old[-1]["first"])
+        self.assertEqual(sum(e["first"] for e in old), 1)
+        self.assertEqual(self.s["A"].put_back(self.acc["A"], "77#1", old[-1]["name"])[0], "undone")
+        self.assertEqual(self.has("A"), lua("months of work", 5000))
+        self.look("A"); self.look("B")
+        self.assertEqual(self.has("B"), lua("months of work", 5000))
+        self.assertTrue(self.s["A"].earlier("77#1")[-1]["first"])  # (still there for next time)
+
+    def toc(self, n, version):
+        d = os.path.join(self.d, n, "_forever_", "Interface", "AddOns", "ControllerForever")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "ControllerForever.toc"), "w") as f:
+            f.write("## Title: x\n## Version: %s\n" % version)
+
+    def test_older_addon_waits(self):
+        self.toc("A", "3.9.76"); self.toc("B", "3.9.75")
+        self.play("A", "new"); self.look("A")
+        self.play("B", "mine"); self.look("B")
+        self.assertEqual(self.choose("B", True), "old")
+        self.assertEqual(self.has("B"), lua("mine"))
+        os.remove(self.file("B"))
+        st, d = self.look("B")
+        self.assertEqual((st, d["mine"], d["cf"]), ("old", "3.9.75", "3.9.76"))
+        self.toc("B", "3.9.76")
+        self.assertEqual(self.look("B")[0], "got")
+
+    def test_words(self):
+        self.assertTrue(cf_sync.older("3.9.9", "3.9.10"))
+        self.assertFalse(cf_sync.older("3.9.10", "3.9.10"))
+        self.assertFalse(cf_sync.older(None, "3.9.10"))
+        raw = b'ControllerForeverDB = {\n}\nControllerForeverSlotsDB = {\n["__chars"] = {\n["Ann-X"] = {\n["p"] = {\n},\n},\n["Ann-Y"] = {\n},\n["Bo-"] = {\n},\n},\n}\n'
+        self.assertTrue(cf_sync.looks_right(raw))
+        self.assertEqual(cf_sync.names_in(raw), ["Ann", "Bo"])
+        self.assertIn("2048 KB, a, b, c, d and 1 more", cf_sync.about({"time": 0, "size": 2 << 20, "names": list("abcde")}))
 
     def test_away_for_long(self):
         self.linked()
