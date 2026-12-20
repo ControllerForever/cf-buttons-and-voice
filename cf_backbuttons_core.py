@@ -188,7 +188,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.12.3"
+VERSION = "3.12.4"
 
 
 class WaitingLine:
@@ -533,6 +533,17 @@ def key_changes(before, now):
     return sorted(now - before), sorted(before - now)
 
 
+# (3.12.4, #cf-voice montholdpickle: the beep was "way loud") how loud the cues are
+VOLUMES = [("off", "Off"), ("quiet", "Quiet"), ("normal", "Normal"), ("loud", "Loud")]
+
+
+def clean_volume(value, sounds=True):
+    """(pure) The saved beep volume; settings from before 3.12.4 only had sounds on / off."""
+    if value in dict(VOLUMES):
+        return value
+    return "off" if sounds is False else "normal"
+
+
 def set_talk(config, guid, device, button, label, channel="default", mods="none"):
     """A talk button (one per controller button and trigger combination).
     With no trigger held it's "none": LT + that button is a different one
@@ -632,7 +643,7 @@ def load_config(path=None):
             "talks": talks,
             "talk_always": data.get("talk_always") is True,
             "talk_grace": data.get("talk_grace") if isinstance(data.get("talk_grace"), (int, float)) and 0 <= data.get("talk_grace") <= 10 else 2,
-            "talk_sounds": data.get("talk_sounds") is not False,
+            "talk_volume": clean_volume(data.get("talk_volume"), data.get("talk_sounds")),
             "talk_overlay": data.get("talk_overlay") is not False,
             # (3.11.3) where the words on screen sit; xy = the strip's middle, for "custom" (dragged)
             "talk_spot": data.get("talk_spot") if (data.get("talk_spot") in ("top", "middle") or

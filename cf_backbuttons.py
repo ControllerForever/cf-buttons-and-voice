@@ -346,8 +346,7 @@ class Pads(threading.Thread):
                 if config.get("talk_close", False):
                     time.sleep(0.12)
                     self.send("ESCAPE", None)
-                if config.get("talk_sounds", True):
-                    cf_voice.beep("done")
+                cf_voice.beep("done", config.get("talk_volume", "normal"))
                 self.out.put(("overlay", "(sent)"))
                 self.blocked_press = True
                 return
@@ -357,8 +356,7 @@ class Pads(threading.Thread):
             if started:
                 if open_chat:
                     self.send("ENTER", None)
-                if config.get("talk_sounds", True):
-                    cf_voice.beep("start")
+                cf_voice.beep("start", config.get("talk_volume", "normal"))
                 self.out.put(("talk", "Listening... (%s)" % core.CHANNEL_LABEL.get(channel, channel)))
             return
 
@@ -391,8 +389,7 @@ class Pads(threading.Thread):
                         if config.get("talk_close", False):
                             time.sleep(0.12)
                             self.send("ESCAPE", None)
-                        if config.get("talk_sounds", True):
-                            cf_voice.beep("done")
+                        cf_voice.beep("done", config.get("talk_volume", "normal"))
                         self.out.put(("overlay", line))
 
                     timer = threading.Timer(grace, go)
@@ -404,8 +401,7 @@ class Pads(threading.Thread):
                 waits = open_chat and not config.get("talk_send", False)
                 if waits:
                     self.waiting.put()
-                if config.get("talk_sounds", True):
-                    cf_voice.beep("done")
+                cf_voice.beep("done", config.get("talk_volume", "normal"))
                 self.out.put(("overlay", line + "   (press again to send)" if waits else line))
             else:
                 if open_chat:
@@ -1033,7 +1029,6 @@ def main_window():
     send_var = tk.BooleanVar(value=config.get("talk_send", False))
     close_var = tk.BooleanVar(value=config.get("talk_close", False))
     always_var = tk.BooleanVar(value=config.get("talk_always", False))
-    sounds_var = tk.BooleanVar(value=config.get("talk_sounds", True))
     overlay_var = tk.BooleanVar(value=config.get("talk_overlay", True))
     wowonly_var = tk.BooleanVar(value=config.get("talk_wow_only", False))
     digits_var = tk.BooleanVar(value=config.get("talk_digits", True))
@@ -1043,7 +1038,7 @@ def main_window():
         config["talk_open_chat"], config["talk_send"], config["talk_close"] = bool(open_var.get()), bool(send_var.get()), bool(close_var.get())
         config["talk_wow_only"], config["talk_digits"] = bool(wowonly_var.get()), bool(digits_var.get())
         config["talk_marks"] = bool(marks_var.get())
-        config["talk_always"], config["talk_sounds"], config["talk_overlay"] = bool(always_var.get()), bool(sounds_var.get()), bool(overlay_var.get())
+        config["talk_always"], config["talk_overlay"] = bool(always_var.get()), bool(overlay_var.get())
         save()
         voice.set_always(config["talk_always"] and not pads.asleep, config.get("talk_mic"))
         if not config["talk_overlay"]:
@@ -1124,9 +1119,19 @@ def main_window():
     mic_box.pack(side="right", padx=(0, 8))
 
     b = group(pv, "Listening")
-    toggles(b, [("Always listening", always_var, "Catches the first word. Best with a wired / USB mic."),
-                ("Sound cues", sounds_var, None),
-                ("Show the words on screen", overlay_var, "A strip with what it heard, over your game")])
+    toggles(b, [("Always listening", always_var, "Catches the first word. Best with a wired / USB mic.")])
+    _, right = cf_ui.row(b, C, "Beep volume", "The sound when it starts listening and when your words are in")
+
+    def volume_changed(*_):
+        config["talk_volume"] = [k for k, v in core.VOLUMES if v == volume_box.get()][0]
+        save()
+        cf_voice.beep("start", config["talk_volume"])  # (so you hear it)
+
+    volume_box = ttk.Combobox(right, values=[v for _, v in core.VOLUMES], state="readonly", width=9)
+    volume_box.set(dict(core.VOLUMES)[config.get("talk_volume", "normal")])
+    volume_box.bind("<<ComboboxSelected>>", volume_changed)
+    volume_box.pack(side="right")
+    toggles(b, [("Show the words on screen", overlay_var, "A strip with what it heard, over your game")])
     # (#cf-voice, cuirlayne: the strip sat on their button HUD)
     spot_card = tk.Frame(b, bg=b["bg"])
     spot_card._cf_rows = 1  # (a divider above it)

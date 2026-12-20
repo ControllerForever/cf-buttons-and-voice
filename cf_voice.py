@@ -144,44 +144,51 @@ def to_rate(audio, rate):
     return np.interp(np.linspace(0, audio.size - 1, n), np.arange(audio.size), audio).astype(np.float32)
 
 
-def beep(kind):
+NOTES = {"start": [(880, 0.06)], "done": [(660, 0.06)],
+         "ready": [(523, 0.07), (659, 0.07), (784, 0.07)]}  # (ready = a language is set up)
+LOUDNESS = {"quiet": 0.03, "normal": 0.1, "loud": 0.3}
+
+
+def tones(kind, volume="normal", rate=48000):
+    """(pure) The cue as samples (-1..1), each note faded in and out so it doesn't click."""
+    import numpy as np
+    parts = []
+    for hz, secs in NOTES.get(kind, NOTES["done"]):
+        t = np.arange(int(rate * secs)) / rate
+        fade = np.minimum(1, np.minimum(t, secs - t) / 0.008)
+        parts.append((LOUDNESS.get(volume, LOUDNESS["normal"]) * np.sin(2 * np.pi * hz * t) * fade).astype(np.float32))
+    return np.concatenate(parts)
+
+
+def beep(kind, volume="normal"):
     """A short cue: "start" (listening) or "done" (the words are in). On
-    its own thread; nothing if the PC can't."""
+    its own thread; nothing if the PC can't. (3.12.4: our own soft notes -
+    Windows' Beep has no volume)"""
+    if volume == "off":
+        return
+
     def work():
         try:
-            import winsound
-        except ImportError:
-            _tones(kind)  # (Steam Deck: no winsound)
-            return
-        try:
-            if kind == "start":
-                winsound.Beep(880, 60)
-            elif kind == "ready":
-                # (12-16: a language is set up - three rising notes)
-                for hz in (523, 659, 784):
-                    winsound.Beep(hz, 70)
-            else:
-                winsound.Beep(660, 60)
+            rate = 48000
+            sound = tones(kind, volume, rate)
+            try:
+                import winsound
+            except ImportError:  # (Steam Deck)
+                import sounddevice as sd
+                sd.play(sound, rate, blocking=True)
+                return
+            import io
+            import wave
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(rate)
+                w.writeframes((sound * 32767).astype("<i2").tobytes())
+            winsound.PlaySound(buf.getvalue(), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
         except Exception:
             pass
     threading.Thread(target=work, daemon=True).start()
-
-
-def _tones(kind):
-    """beep() where there is no winsound (Linux / Steam Deck): short sine notes."""
-    try:
-        import numpy as np
-        import sounddevice as sd
-        notes = {"start": [(880, 0.06)], "ready": [(523, 0.07), (659, 0.07), (784, 0.07)]}.get(kind, [(660, 0.06)])
-        rate = 48000
-        parts = []
-        for hz, secs in notes:
-            t = np.arange(int(rate * secs)) / rate
-            fade = np.minimum(1, np.minimum(t, secs - t) / 0.008)
-            parts.append((0.25 * np.sin(2 * np.pi * hz * t) * fade).astype(np.float32))
-        sd.play(np.concatenate(parts), rate, blocking=True)
-    except Exception:
-        pass
 
 
 def finish_why(raw, prompt=None, hotwords=None, wow_words=True, custom=(), lang="en"):

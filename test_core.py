@@ -205,6 +205,13 @@ class Core(unittest.TestCase):
         self.assertEqual(core.route_text("", "party"), None)
         self.assertEqual(core.route_text("Party time tonight", "default"), "/p Time tonight", "(a line starting with a channel word goes there)")
 
+    def test_beep_volume(self):
+        import cf_voice
+        self.assertEqual([core.clean_volume(None, False), core.clean_volume(None, None), core.clean_volume("loud", False), core.clean_volume("x")],
+                         ["off", "normal", "loud", "normal"], "the old switch turned off stays off")
+        peaks = [abs(cf_voice.tones("start", v)).max() for v in ("quiet", "normal", "loud")]
+        self.assertTrue(0 < peaks[0] < peaks[1] < peaks[2] <= 0.31, peaks)
+
     def test_talk_config(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "c.json")
@@ -212,7 +219,7 @@ class Core(unittest.TestCase):
             self.assertEqual(c["talk_close"], False, "close after sending: off to start")
             self.assertEqual((c["talks"], c["talk_open_chat"], c["talk_send"], c["talk_model"]), ([], True, False, "tiny.en"),
                              "to start: no talk button, opens chat, doesn't send, fastest")
-            self.assertEqual((c["talk_always"], c["talk_sounds"], c["talk_overlay"]), (False, True, True), "not always listening; cues and words on")
+            self.assertEqual((c["talk_always"], c["talk_volume"], c["talk_overlay"]), (False, "normal", True), "not always listening; cues and words on")
             self.assertEqual(c["talk_grace"], 2, "two seconds to cancel before a line is sent")
             with open(path, "w", encoding="utf-8") as f:
                 f.write('{"talk_grace": 99}')

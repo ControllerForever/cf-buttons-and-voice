@@ -1,6 +1,6 @@
 {
   "name": "cf-voice",
-  "version": "3.12.3",
+  "version": "3.12.4",
   "description": "CF Voice: voice chat for WoW Forever on Steam Deck (Decky Loader plugin)",
   "type": "module",
   "scripts": {

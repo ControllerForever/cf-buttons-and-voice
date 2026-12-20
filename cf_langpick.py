@@ -434,8 +434,7 @@ class Picker:
         cv.create_text(cx, self.px(162), text="TRY SAYING", fill=C["dim"], font=("Segoe UI Semibold", 8))
         cv.create_text(cx, self.px(186), text="\u00bb %s \u00ab" % sample, fill=color, font=("Segoe UI Semibold", 15))
         cv.tag_raise(check)
-        if self.config.get("talk_sounds", True):
-            cf_voice.beep("ready")
+        cf_voice.beep("ready", self.config.get("talk_volume", "normal"))
         palette = [color, C["gold"], C["blue2"], C["grn"], "#ffffff", color]
         sparks = []
         n = 56
@@ -531,8 +530,8 @@ class Picker:
             tk.Label(self.foot, text="It heard:", fg=C["dim"], bg=C["bg"]).pack(anchor="w", pady=(self.px(4), 0))
             tk.Label(self.foot, text="“%s”" % (text or "…"), fg=C["ink"], bg=C["bg"], font=("Segoe UI Semibold", 13),
                      wraplength=self.px(480), justify="left").pack(anchor="w")
-            if score > 0.9 and self.config.get("talk_sounds", True):
-                cf_voice.beep("ready")
+            if score > 0.9:
+                cf_voice.beep("ready", self.config.get("talk_volume", "normal"))
         row = tk.Frame(self.foot, bg=C["bg"])
         row.pack(fill="x", pady=(self.px(8), 0))
         ttk.Button(row, style="Accent.TButton", text="Done", command=self.close).pack(side="right")

@@ -27,7 +27,7 @@ def wav(p):
 
 events = []
 s = cfvoice_service.Service(print, emit=lambda e, *a: (events.append((e,) + a), print("EVENT", e, a)))
-s.cfg.update(send=True, grace=0, sounds=False)
+s.cfg.update(send=True, grace=0, volume="off")
 print("version", cfvoice_service.core.VERSION, "| language", s.cfg["language"], "| engine", s.cfg["engine"])
 s.start()
 class Fake:

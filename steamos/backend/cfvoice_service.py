@@ -28,7 +28,7 @@ import cf_backbuttons_core as core  # noqa: E402
 GRACES = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5]
 # (the same names and defaults as the Windows app's talk_* settings)
 DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}], "language": "en", "engine": "",
-            "open_chat": True, "send": False, "close": False, "grace": 2, "always": False, "sounds": True,
+            "open_chat": True, "send": False, "close": False, "grace": 2, "always": False, "volume": "normal",
             "overlay": True, "wow_words": True, "custom_words": [], "mic": "",
             # (3.10, #cf-voice feedback: the same as the Windows app's talk_style / talk_digits /
             # talk_swaps / talk_translate / talk_wow_only)
@@ -54,6 +54,7 @@ def migrate(data):
     out = dict(data)
     if "buttons" not in out and out.get("combo"):
         out["buttons"] = [{"combo": list(out["combo"]), "channel": out.get("channel", "group")}]
+    out["volume"] = core.clean_volume(out.get("volume"), out.get("sounds"))  # (3.12.4: was sounds on / off)
     return out
 
 
@@ -187,8 +188,7 @@ class Service:
             if self.announce and v.model is not None and not v.loading and (v.model_lang or (None,))[0] == self.announce:
                 lang, self.announce = self.announce, None
                 hello, sample, _color = core.LANG_INFO.get(lang, ("Hello", "", ""))
-                if self.cfg["sounds"]:
-                    self.cf_voice.beep("ready")
+                self.cf_voice.beep("ready", self.cfg["volume"])
                 self.emit("cfv_lang", core.LANGUAGE_NAME.get(lang, lang), hello, sample)
 
     def ready(self):
@@ -281,8 +281,7 @@ class Service:
             self.do(("keys", ("enter",)))
             if cfg["close"]:
                 self.do(("sleep", 0.12), ("keys", ("escape",)))
-            if cfg["sounds"]:
-                self.cf_voice.beep("done")
+            self.cf_voice.beep("done", cfg["volume"])
             self.show("(sent)")
             self.talking = (index, channel, False)
             return
@@ -291,8 +290,7 @@ class Service:
         if started:
             if cfg["open_chat"]:
                 self.do(("keys", ("enter",)))
-            if cfg["sounds"]:
-                self.cf_voice.beep("start")
+            self.cf_voice.beep("start", cfg["volume"])
             self.set_state("listening", core.CHANNEL_LABEL.get(channel, channel))
         else:
             self.set_state("error", "The microphone didn't start")
@@ -339,8 +337,7 @@ class Service:
                     self.do(("keys", ("enter",)))
                     if cfg["close"]:
                         self.do(("sleep", 0.12), ("keys", ("escape",)))
-                    if cfg["sounds"]:
-                        self.cf_voice.beep("done")
+                    self.cf_voice.beep("done", cfg["volume"])
                     self.show(line)
 
                 timer = threading.Timer(grace, go)
@@ -355,8 +352,7 @@ class Service:
                 waits = cfg["open_chat"] and not cfg["send"]
                 if waits:
                     self.waiting.put()
-                if cfg["sounds"]:
-                    self.cf_voice.beep("done")
+                self.cf_voice.beep("done", cfg["volume"])
                 self.show(line + "   (press again to send)" if waits else line)
             self.set_state("ready", "Heard in %.2f s" % took)
 
@@ -437,7 +433,7 @@ class Service:
                 "languages": [[code, name, core.LANG_INFO.get(code, ("", "", ""))[0]] for code, name in core.LANGUAGES],
                 "engines": [[e, core.engine_label(lang, e)] for e in core.ranked_engines(lang)],
                 "best": core.best_engine(lang), "graces": GRACES, "mics": mics,
-                "engine_now": self.voice.model_name if self.voice and self.voice.model else ""}
+                "volumes": core.VOLUMES, "engine_now": self.voice.model_name if self.voice and self.voice.model else ""}
 
     def set_config(self, key, value):
         if key not in DEFAULTS or key == "buttons":
@@ -471,6 +467,10 @@ class Service:
                 self.state = "loading"
         elif key == "style" and value not in ("normal", "nostop", "casual"):
             return False
+        elif key == "volume":
+            self.cfg["volume"] = core.clean_volume(value)
+            if v:
+                self.cf_voice.beep("start", self.cfg["volume"])  # (so you hear it)
         elif key == "swaps":
             import cf_text
             self.cfg["swaps"] = ["%s = %s" % (a, b) for a, b in cf_text.parse_swaps(value if isinstance(value, list) else str(value or ""))]

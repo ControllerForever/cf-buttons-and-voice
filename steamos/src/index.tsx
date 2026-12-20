@@ -22,7 +22,7 @@ type Config = {
   close: boolean;
   grace: number;
   always: boolean;
-  sounds: boolean;
+  volume: string;
   overlay: boolean;
   wow_words: boolean;
   custom_words: string[];
@@ -47,6 +47,7 @@ type Status = {
   engines: [string, string][];
   best: string;
   graces: number[];
+  volumes: [string, string][];
   mics: string[];
   engine_now: string;
   update: { latest: string; url: string } | null;
@@ -317,7 +318,13 @@ function Content() {
           />
         </PanelSectionRow>
         <PanelSectionRow>
-          <ToggleField label="Sound cues" checked={!!cfg.sounds} onChange={(v) => change("sounds", v)} />
+          <DropdownItem
+            label="Beep volume"
+            description="The sound when it starts listening and when your words are in."
+            rgOptions={status.volumes.map(([data, label]) => ({ data, label }))}
+            selectedOption={cfg.volume}
+            onChange={(o) => change("volume", o.data)}
+          />
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField

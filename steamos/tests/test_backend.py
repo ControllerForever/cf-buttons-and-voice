@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -286,8 +287,13 @@ class Settings(unittest.TestCase):
         self.assertTrue(new["send"])
         self.assertEqual(svc.migrate({"buttons": []})["buttons"], [])
 
+    def test_old_sound_switch(self):
+        self.assertEqual(svc.migrate({"sounds": False})["volume"], "off")
+        self.assertEqual(svc.migrate({"sounds": True})["volume"], "normal")
+        self.assertEqual(svc.migrate({"volume": "loud", "sounds": False})["volume"], "loud")
+
     def test_same_settings_as_windows(self):
-        for k in ("open_chat", "send", "close", "grace", "always", "sounds", "overlay", "wow_words", "custom_words",
+        for k in ("open_chat", "send", "close", "grace", "always", "volume", "overlay", "wow_words", "custom_words",
                   "mic", "language", "engine"):
             self.assertIn(k, svc.DEFAULTS)
         self.assertFalse(svc.DEFAULTS["send"])  # (as on Windows)
@@ -324,8 +330,9 @@ class Feedback310(unittest.TestCase):
 class PressAgainToSend(unittest.TestCase):
     def service(self, words):
         s = svc.Service.__new__(svc.Service)
-        s.cfg = dict(svc.DEFAULTS, enabled=True, buttons=[{"combo": ["L4"]}], sounds=False, wow_only=False)
+        s.cfg = dict(svc.DEFAULTS, enabled=True, buttons=[{"combo": ["L4"]}], volume="off", wow_only=False)
         s.capture = s.talking = s.pending = None
+        s.cf_voice = mock.Mock()
         s.cancel_until, s.waiting = 0, svc.core.WaitingLine()
         s.combos = [d.Combo(["L4"])]
         s.jobs, s.starts = [], 0

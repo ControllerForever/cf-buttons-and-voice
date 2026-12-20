@@ -380,7 +380,7 @@ class PressAgainToSend(unittest.TestCase):
             def stop(self, done):
                 done(words.pop(0))
 
-        config = dict({"talk_open_chat": True, "talk_send": False, "talk_sounds": False}, **settings)
+        config = dict({"talk_open_chat": True, "talk_send": False, "talk_volume": "off"}, **settings)
         p = app.Pads(config, lambda key, arg: sent.append(key))
         p.voice = Voice()
         return p, config, sent
