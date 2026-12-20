@@ -142,7 +142,7 @@ function Content() {
   };
   const capture = async (index: number | null) => {
     await startCapture(index);
-    toaster.toast({ title: "CF Voice", body: "Close this menu, hold your talk button(s), then let go." });
+    toaster.toast({ title: "CF Voice", body: "Close this menu, hold your talk button(s) for a second, then let go." });
   };
 
   if (!status || !cfg) {

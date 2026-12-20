@@ -224,8 +224,14 @@ class Service:
     def on_held(self, held):
         if self.capture is not None:
             index, best = self.capture
-            if held and len(held) >= len(best):
+            if self.capture_wait:  # (the button that pressed + Add talk button is still down)
+                self.capture_wait = bool(held)
+            elif held and len(held) >= len(best):
+                if not best:
+                    self.capture_at = time.monotonic()
                 self.capture = (index, set(held))
+            elif not held and best and time.monotonic() - self.capture_at < self.HOLD:
+                self.capture = (index, set())  # (3.12.3: a tap, like B closing the menu, isn't a talk button)
             elif not held and best:
                 self.capture = None
                 combo = sorted(best)
@@ -236,6 +242,7 @@ class Service:
                 self.rebuild_combos()
                 self.save()
                 self.set_state("ready" if self.ready() else "loading", "Talk button: %s" % " + ".join(combo))
+                self.emit("cfv_line", "Talk button: %s" % " + ".join(combo))
             return
         edges = [c.update(held) for c in self.combos]
         if not self.cfg["enabled"]:
@@ -355,19 +362,28 @@ class Service:
 
         self.voice.stop(type_text)
 
+    HOLD = 0.35  # seconds
+
     def start_capture(self, index=None):
         """Learn a talk button (index: replace that one; None: a new one): hold it, then let go (20 s)."""
+        self.capture_wait, self.capture_at = bool(self.reader and self.reader.last), 0
         self.capture = (index, set())
         self.set_state("capture", "Hold the button (or buttons) to talk with, then let go")
-        t = threading.Timer(20, self._capture_timeout)
+        self.capture_run = getattr(self, "capture_run", 0) + 1
+        t = threading.Timer(20, self._capture_timeout, (self.capture_run,))
         t.daemon = True  # (never keeps the worker alive on unload)
         t.start()
         return True
 
-    def _capture_timeout(self):
-        if self.capture is not None:
+    def _capture_timeout(self, run=None):
+        if self.capture is not None and run in (None, getattr(self, "capture_run", None)):
             self.capture = None
-            self.set_state("ready" if self.ready() else "loading", "No button came in")
+            names = self.reader.names() if self.reader else []
+            text = "No button came in. " + (
+                "I'm listening to: %s. Hold the button for a second, then let go." % ", ".join(names) if names
+                else "I can't find a controller.")
+            self.set_state("ready" if self.ready() else "loading", text)
+            self.emit("cfv_line", text + " If it keeps happening, tell us on Discord in #steam-deck-support.")
 
     def set_button(self, index, channel):
         if 0 <= index < len(self.cfg["buttons"]) and channel in core.CHANNEL_LABEL:

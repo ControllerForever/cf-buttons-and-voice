@@ -125,8 +125,8 @@ class OtherPads(unittest.TestCase):
             node = os.path.join(folder, "event3")
             os.mkfifo(node)
             info = ("event3", 0x045E, 0x02EA, "Xbox", self.USB)
-            old, old_deck, old_init = d.find_pads, d.find_deck, d.Pad.__init__.__defaults__
-            d.find_pads, d.find_deck = lambda: [info], lambda: None
+            old, old_deck, old_init = d.find_pads, d.find_hid, d.Pad.__init__.__defaults__
+            d.find_pads, d.find_hid = lambda: [info], lambda: []
             d.Pad.__init__.__defaults__ = (folder,)
 
             def wait(test):
@@ -161,8 +161,121 @@ class OtherPads(unittest.TestCase):
                 r.stop()
                 r.join(3)
                 os.close(hold)
-                d.find_pads, d.find_deck = old, old_deck
+                d.find_pads, d.find_hid = old, old_deck
                 d.Pad.__init__.__defaults__ = old_init
+
+
+class Handheld3123(unittest.TestCase):
+    """3.12.3 (ultanor: ROG Ally with SteamOS, Steam Controller): pads that sit behind hidraw."""
+
+    def test_which_devices(self):
+        import tempfile
+        devices = {"hidraw0": ("0003:000028DE:00001205", "Valve Software Steam Controller", "usb-0000:04:00.4-3/input0"),
+                   "hidraw1": ("0003:000028DE:00001205", "Valve Software Steam Controller", "usb-0000:04:00.4-3/input2"),
+                   "hidraw2": ("0003:000028DE:000012FD", "ROG Ally Controller", ""),
+                   "hidraw3": ("0003:00000B05:00001ABE", "ASUS N-KEY Device", "usb-0000:08:00.3-2/input2"),
+                   "hidraw4": ("0003:000028DE:00001304", "Valve Puck", "usb-1/input2"),
+                   "hidraw5": ("0003:000028DE:00001102", "Valve Steam Controller", "usb-2/input2")}
+        with tempfile.TemporaryDirectory() as root:
+            for node, (hid, name, phys) in devices.items():
+                os.makedirs(os.path.join(root, node, "device"))
+                with open(os.path.join(root, node, "device", "uevent"), "w") as f:
+                    f.write("DRIVER=x\nHID_ID=%s\nHID_NAME=%s\nHID_PHYS=%s\nHID_UNIQ=1\n" % (hid, name, phys))
+            self.assertEqual(d.find_hid(root), [("hidraw1", "deck", "Steam Deck"), ("hidraw2", "handheld", "ROG Ally Controller"),
+                                                ("hidraw4", "new", "Steam Controller"), ("hidraw5", "old", "Steam Controller")])
+
+    def test_steam_controllers(self):
+        for name, (byte, bit) in d.OLD_BUTTONS.items():
+            r = bytearray(64)
+            r[0], r[2], r[byte] = 1, 1, 1 << bit
+            self.assertEqual(d.parse_old(r), {name})
+        r = bytearray(64)
+        r[0], r[2], r[11] = 1, 1, 200
+        self.assertEqual(d.parse_old(r), {"L2"})
+        self.assertIsNone(d.parse_old(rep("A")))
+        for kind in (0x42, 0x45, 0x47):
+            for name, bit in d.NEW_BUTTONS.items():
+                self.assertEqual(d.parse_new(bytes([kind, 9]) + (1 << bit).to_bytes(4, "little") + bytes(48)), {name})
+        self.assertEqual(d.parse_new(bytes([0x42, 9]) + bytes(4) + (0).to_bytes(2, "little") + (30000).to_bytes(2, "little") + bytes(44)), {"R2"})
+        self.assertIsNone(d.parse_new(bytes([0x43]) + bytes(20)))
+
+    def test_ally(self):
+        """The whole reader as on the Ally: the real pad says nothing, the pretend Deck pad does, Steam copies it."""
+        import tempfile
+        import time
+        seen = []
+        with tempfile.TemporaryDirectory() as folder:
+            for n in ("event3", "event4", "hidraw2"):
+                os.mkfifo(os.path.join(folder, n))
+            keep = {n: os.open(os.path.join(folder, n), os.O_RDWR) for n in ("event3", "event4", "hidraw2")}
+            axes = OtherPads.USB
+            was = d.find_pads, d.find_hid, d.Pad.__init__.__defaults__, d.HidPad.__init__.__defaults__
+            d.find_pads = lambda: [("event3", 0x045E, 0x028E, "Microsoft X-Box 360 pad", axes),
+                                   ("event4", 0x28DE, 0x11FF, "Microsoft X-Box 360 pad 0", axes)]
+            d.find_hid = lambda: [("hidraw2", "handheld", "ROG Ally Controller")]
+            d.Pad.__init__.__defaults__ = d.HidPad.__init__.__defaults__ = (folder,)
+            r = d.PadReader(lambda h: seen.append(set(h)), lambda t: None)
+
+            def wait(test):
+                end = time.time() + 5
+                while not test() and time.time() < end:
+                    time.sleep(0.01)
+                self.assertTrue(test(), seen)
+            try:
+                r.start()
+                wait(lambda: len(r.pads) == 2 and len(r.hids) == 1)
+                self.assertEqual(r.names(), ["ROG Ally Controller"])
+                os.write(keep["hidraw2"], rep("R1", r2=30000))
+                wait(lambda: seen[-1:] == [{"R1", "R2"}])
+                os.write(keep["hidraw2"], rep("L4"))
+                wait(lambda: seen[-1:] == [{"L4"}])
+                os.write(keep["hidraw2"], rep())
+                wait(lambda: seen[-1:] == [set()])
+                time.sleep(0.6)
+                os.write(keep["event4"], d.EVENT.pack(0, 0, d.EV_KEY, 0x130, 1) + d.EVENT.pack(0, 0, 0, 0, 0))
+                time.sleep(0.4)
+                self.assertEqual(seen[-1], set(), "Steam's copy stays out")
+            finally:
+                r.stop()
+                r.join(3)
+                for fd in keep.values():
+                    os.close(fd)
+                d.find_pads, d.find_hid, d.Pad.__init__.__defaults__, d.HidPad.__init__.__defaults__ = was
+
+    def learner(self, down=()):
+        s = svc.Service.__new__(svc.Service)
+        s.cfg, s.out, s.states = dict(svc.DEFAULTS, buttons=[]), [], []
+        s.emit, s.set_state = lambda *a: s.out.append(a), lambda *a: s.states.append(a)
+        s.save = s.rebuild_combos = lambda: None
+        s.ready = lambda: True
+
+        class R:
+            last = set(down)
+            names = staticmethod(lambda: ["ROG Ally Controller"])
+        s.reader, s.capture = R(), None
+        s.start_capture()
+        return s
+
+    def test_learning(self):
+        import time
+        s = self.learner({"A"})       # (A pressed "+ Add talk button" and is still down)
+        s.on_held({"A", "L1"}); time.sleep(0.4); s.on_held(set())
+        s.on_held({"B"}); s.on_held(set())  # (B closes the menu)
+        self.assertEqual(s.cfg["buttons"], [])
+        s.on_held({"R1"}); s.on_held({"R1", "R2"}); time.sleep(0.4); s.on_held({"R1"}); s.on_held(set())
+        self.assertEqual(s.cfg["buttons"], [{"combo": ["R1", "R2"], "channel": "group"}])
+        self.assertIn("R1 + R2", s.out[-1][1])
+        n = len(s.out)
+        s._capture_timeout(s.capture_run)
+        self.assertEqual(len(s.out), n, "learned: no complaint later")
+
+    def test_nothing_came(self):
+        s = self.learner()
+        s._capture_timeout(0)
+        self.assertIsNotNone(s.capture, "an older try's timer")
+        s._capture_timeout(s.capture_run)
+        self.assertIn("ROG Ally Controller", s.out[-1][1])
+        self.assertIsNone(s.capture)
 
 
 class Settings(unittest.TestCase):

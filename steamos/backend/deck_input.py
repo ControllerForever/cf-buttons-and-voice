@@ -9,6 +9,10 @@ in Game Mode.
 Every other pad (Xbox, PlayStation, Switch Pro... by cable, dongle or
 Bluetooth) is read from its /dev/input/eventN, with the Deck's names for the
 same buttons (LB = L1, View = View...), so one talk button works on both.
+
+(3.12.3, ultanor) On a ROG Ally, Legion Go... SteamOS's InputPlumber takes the real pad for itself
+and makes a pretend Deck pad (28de:12f0 - 12ff) with the Deck's own reports. Steam Controllers
+(2015 and 2026) are raw HID too.
 """
 import fcntl
 import glob
@@ -48,22 +52,103 @@ def parse(report):
     return held
 
 
-def find_deck():
-    """The Deck controller's /dev/hidrawN (its interface 2), or None."""
-    for dev in sorted(glob.glob("/dev/hidraw*")):
-        node = os.path.basename(dev)
+OLD_BUTTONS = {  # Steam Controller 2015 (report type 1, kernel's hid-steam); its two grips = L4 / R4
+    "A": (8, 7), "B": (8, 5), "X": (8, 6), "Y": (8, 4), "R1": (8, 2), "L1": (8, 3), "R2": (8, 0), "L2": (8, 1),
+    "Up": (9, 0), "Right": (9, 1), "Left": (9, 2), "Down": (9, 3), "View": (9, 4), "Menu": (9, 6),
+    "L4": (9, 7), "R4": (10, 0), "L3": (10, 6), "R3": (10, 2),
+}
+NEW_BUTTONS = {  # Steam Controller 2026 (reports 0x42 / 0x45 / 0x47, SDL's steam_triton driver)
+    "A": 0, "B": 1, "X": 2, "Y": 3, "R3": 5, "View": 6, "R4": 7, "R5": 8, "R1": 9, "Down": 10, "Right": 11,
+    "Left": 12, "Up": 13, "Menu": 14, "L3": 15, "L4": 17, "L5": 18, "L1": 19,
+}
+
+
+def parse_old(report):
+    """(pure) The same for a 2015 Steam Controller."""
+    r = bytes(report)
+    if len(r) < 48 or r[0] != 1 or r[1] != 0 or r[2] != 1:
+        return None
+    held = {name for name, (byte, bit) in OLD_BUTTONS.items() if r[byte] & (1 << bit)}
+    return held | ({"L2"} if r[11] >= 128 else set()) | ({"R2"} if r[12] >= 128 else set())
+
+
+def parse_new(report):
+    """(pure) The same for a 2026 Steam Controller."""
+    r = bytes(report)
+    if len(r) < 18 or r[0] not in (0x42, 0x45, 0x47):
+        return None
+    down, left, right = struct.unpack_from("<Ihh", r, 2)
+    held = {name for name, bit in NEW_BUTTONS.items() if down >> bit & 1}
+    return held | ({"L2"} if left >= TRIGGER_HELD else set()) | ({"R2"} if right >= TRIGGER_HELD else set())
+
+
+def hid_kind(vendor, product, phys):
+    """(pure) What a hidraw device is to us: "deck", "handheld" (InputPlumber's pretend Deck pad),
+    "old" / "new" Steam Controller, or None."""
+    if vendor != VALVE:
+        return None
+    if product == DECK:
+        return "deck" if phys.endswith("/input2") else None  # (its other interfaces: mouse, keyboard)
+    if 0x12F0 <= product <= 0x12FF:
+        return "handheld"
+    return {0x1102: "old", 0x1142: "old", 0x1302: "new", 0x1303: "new", 0x1304: "new", 0x1305: "new"}.get(product)
+
+
+PARSE = {"deck": parse, "handheld": parse, "old": parse_old, "new": parse_new}
+
+
+def find_hid(root="/sys/class/hidraw"):
+    """Valve-style pads read raw: [(hidraw node, kind, name)]."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(root, "hidraw*"))):
         try:
-            with open("/sys/class/hidraw/%s/device/uevent" % node) as f:
+            with open(os.path.join(path, "device", "uevent")) as f:
                 info = dict(line.strip().split("=", 1) for line in f if "=" in line)
-        except OSError:
-            continue
-        try:
             _bus, vendor, product = (int(x, 16) for x in info.get("HID_ID", "").split(":"))
-        except ValueError:
+        except (OSError, ValueError):
             continue
-        if vendor == VALVE and product == DECK and info.get("HID_PHYS", "").endswith("/input2"):
-            return dev
-    return None
+        kind = hid_kind(vendor, product, info.get("HID_PHYS", ""))
+        if kind:
+            name = {"deck": "Steam Deck", "handheld": info.get("HID_NAME") or "Handheld"}.get(kind, "Steam Controller")
+            out.append((os.path.basename(path), kind, name))
+    return out
+
+
+class HidPad:
+    """An open /dev/hidrawN."""
+
+    def __init__(self, node, kind, name, folder="/dev"):
+        self.node, self.kind, self.name = node, kind, name
+        self.heard = False
+        self.held, self.time = set(), 0
+        # (hid-steam may need read-write even to deliver input)
+        self.fd = os.open(os.path.join(folder, node), os.O_RDWR | os.O_NONBLOCK)
+
+    def take(self, data):
+        if len(data) >= 5 and data[0] == 1 and data[2] == 3 and data[4] == 1:
+            held = set()  # (wireless receiver: pad gone)
+        elif len(data) >= 2 and data[0] in (0x46, 0x79) and data[1] == 1:
+            held = set()  # (the same, 2026)
+        else:
+            held = PARSE[self.kind](data)
+        if held is None:
+            return
+        self.heard = True
+        if held or self.held:
+            self.time = time.monotonic()
+        self.held = held
+
+    def read(self):
+        data = os.read(self.fd, 64)
+        if not data:
+            raise OSError("closed")
+        self.take(data)
+
+    def close(self):
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
 
 
 class Combo:
@@ -169,7 +254,7 @@ def find_pads(root="/sys/class/input"):
         if BTN_SOUTH not in keys or ABS_X not in axes:
             continue
         if vendor == VALVE and product != STEAM_PAD:
-            continue  # (the Deck's own pad again: hidraw above reads it)
+            continue  # (the Deck's own pad or a Steam Controller again: hidraw above reads it)
         out.append((os.path.basename(path), vendor, product, name, axes))
     return out
 
@@ -184,6 +269,8 @@ class Pad:
     def __init__(self, node, vendor, product, name, axes, folder="/dev/input"):
         self.node, self.name = node, name
         self.steam = vendor == VALVE and product == STEAM_PAD
+        # (a handheld's built-in pad, when InputPlumber has it: it never says anything itself)
+        self.built_in = (vendor, product) == (0x045E, 0x028E) or vendor in (0x0B05, 0x17EF)
         self.heard = False  # (it has sent something since it was opened)
         self.fd = os.open(os.path.join(folder, node), os.O_RDONLY | os.O_NONBLOCK)
         self.state = PadState(vendor, axes)
@@ -225,12 +312,13 @@ class Pad:
             pass
 
 
-def merge(deck, deck_quiet, pads):
+def merge(deck, deck_quiet, pads, handheld=False):
     """(pure) Everything held on any pad. Steam's virtual pad only counts for a pad that sends
     us nothing itself (Steam keeps it), and never for the Deck's own presses: Steam copies
-    those too, under whatever button the game layout says."""
+    those too, under whatever button the game layout says. handheld: InputPlumber's pretend pad
+    is read, so the silent built-in pad behind it is no reason to."""
     held = set(deck)
-    real = [p for p in pads if not p.steam]
+    real = [p for p in pads if not p.steam and not (handheld and p.built_in and not p.heard)]
     for p in real:
         held |= p.state.held
     if deck_quiet and any(not p.heard for p in real):
@@ -247,32 +335,35 @@ class PadReader(threading.Thread):
         threading.Thread.__init__(self, daemon=True)
         self.on_held, self.log = on_held, log
         self.stopping = False
-        self.path = None         # the Deck's own pad
-        self.fd = None
-        self.deck = set()
-        self.deck_time = 0
+        self.hids = {}           # node -> HidPad (the Deck's own pad, a handheld's, Steam Controllers)
         self.pads = {}           # node -> Pad
         self.refused = set()
         self.last = None
 
     def names(self):
         """The controllers being read, for the panel."""
-        out = ["Steam Deck"] if self.fd is not None else []
-        return out + [p.name for p in list(self.pads.values()) if not p.steam]
+        hids = list(self.hids.values())
+        # (a Steam Controller's receiver is there without one: named once it has said something)
+        out = [h.name for h in hids if h.kind in ("deck", "handheld") or h.heard]
+        handheld = any(h.kind == "handheld" for h in hids)
+        out += [p.name for p in list(self.pads.values()) if not p.steam and not (handheld and p.built_in and not p.heard)]
+        return list(dict.fromkeys(out))
 
     def scan(self):
         """Opens what was plugged in since the last look."""
-        if self.fd is None:
-            self.path = find_deck()
-            if self.path:
-                try:
-                    # (hid-steam may need read-write even to deliver input)
-                    self.fd = os.open(self.path, os.O_RDWR | os.O_NONBLOCK)
-                    self.log("controller: reading %s" % self.path)
-                except OSError as err:
-                    self.log("controller: can't open %s (%s)" % (self.path, err))
-        found = find_pads()
-        self.refused &= {f[0] for f in found}
+        found, hids = find_pads(), find_hid()
+        self.refused &= {f[0] for f in found + hids}
+        for info in hids:
+            if info[0] in self.hids:
+                continue
+            try:
+                self.hids[info[0]] = HidPad(*info)
+                self.refused.discard(info[0])
+                self.log("controller: reading %s (%s, %s)" % (info[0], info[2], info[1]))
+            except OSError as err:
+                if info[0] not in self.refused:
+                    self.refused.add(info[0])
+                    self.log("controller: can't open %s (%s)" % (info[0], err))
         for info in found:
             if info[0] in self.pads:
                 continue
@@ -285,43 +376,19 @@ class PadReader(threading.Thread):
                     self.refused.add(info[0])
                     self.log("controller: can't open %s (%s)" % (info[0], err))
 
-    def read_deck(self):
-        try:
-            data = os.read(self.fd, 64)
-        except OSError as err:
-            self.log("controller: lost (%s)" % err)
-            try:
-                os.close(self.fd)
-            except OSError:
-                pass
-            self.fd, self.path, self.deck = None, None, set()
-            return
-        if len(data) >= 5 and data[0] == 1 and data[2] == 3 and data[4] == 1:
-            held = set()  # (wireless receiver: pad gone)
-        else:
-            held = parse(data)
-        if held is not None:
-            if held or self.deck:
-                self.deck_time = time.monotonic()
-            self.deck = held
-
     def run(self):
         looked = None
         while not self.stopping:
             if looked is None or time.monotonic() - looked > 2:
                 self.scan()
                 looked = time.monotonic()
-            by_fd = {p.fd: p for p in self.pads.values()}
-            fds = list(by_fd) + ([self.fd] if self.fd is not None else [])
-            if not fds:
+            by_fd = {p.fd: p for p in list(self.pads.values()) + list(self.hids.values())}
+            if not by_fd:
                 time.sleep(0.5)
                 continue
             # (a real pad is looked at before Steam's copy of it)
-            ready = sorted(select.select(fds, [], [], 0.25)[0], key=lambda fd: fd in by_fd and by_fd[fd].steam)
+            ready = sorted(select.select(list(by_fd), [], [], 0.25)[0], key=lambda fd: getattr(by_fd[fd], "steam", False))
             for fd in ready:
-                if fd not in by_fd:
-                    self.read_deck()
-                    continue
                 pad = by_fd[fd]
                 try:
                     pad.read()
@@ -330,15 +397,15 @@ class PadReader(threading.Thread):
                 except OSError as err:
                     self.log("controller: lost %s (%s)" % (pad.name, err))
                     pad.close()
-                    del self.pads[pad.node]
-            held = merge(self.deck, time.monotonic() - self.deck_time > 0.5, self.pads.values())
+                    (self.hids if isinstance(pad, HidPad) else self.pads).pop(pad.node)
+            hids = list(self.hids.values())
+            held = merge(set().union(*(h.held for h in hids)), all(time.monotonic() - h.time > 0.5 for h in hids),
+                         self.pads.values(), any(h.kind == "handheld" for h in hids))
             if held != self.last:
                 self.last = held
                 self.on_held(held)
-        for pad in self.pads.values():
+        for pad in list(self.pads.values()) + list(self.hids.values()):
             pad.close()
-        if self.fd is not None:
-            os.close(self.fd)
 
     def stop(self):
         self.stopping = True
