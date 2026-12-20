@@ -23,6 +23,8 @@ class KeyHook(threading.Thread):
         self.watch = frozenset()  # keys to swallow (set by the app)
         self.watch_any = frozenset()  # (3.11) keys to swallow even when another program sent them
         self.down = set()
+        self.learning = False  # (3.12.2: a talk key is being added: every key going down is noted)
+        self.tapped = set()
         self.lock = threading.Lock()
         self.ok = False
 
@@ -35,6 +37,18 @@ class KeyHook(threading.Thread):
         self.watch = frozenset(keys)
         with self.lock:
             self.down &= set(self.watch) | set(self.watch_any)
+
+    def learn(self, on):
+        """Note keys going down until learn(False). A very short tap (Armoury Crate, a macro) is over
+        before GetAsyncKeyState looks."""
+        with self.lock:
+            self.learning = bool(on)
+            self.tapped = set()
+
+    def take_tapped(self):
+        with self.lock:
+            got, self.tapped = self.tapped, set()
+        return got
 
     def held(self):
         with self.lock:
@@ -70,6 +84,9 @@ class KeyHook(threading.Thread):
                     # (3.11: keys in watch_any are held back even when another program sent them -
                     # iCUE sends a Scuf paddle's key that way - but never the app's own, which carry its mark)
                     mine = k.dwExtraInfo == OUR_KEYS
+                    if self.learning and not mine and wparam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                        with self.lock:
+                            self.tapped.add(vk)
                     if (vk in self.watch and not (k.flags & LLKHF_INJECTED)) or (vk in self.watch_any and not mine):
                         with self.lock:
                             if wparam in (WM_KEYDOWN, WM_SYSKEYDOWN):

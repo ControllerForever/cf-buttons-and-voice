@@ -157,6 +157,36 @@ def apply_swaps(text, swaps):
     return " ".join(text.split())
 
 
+# ---- spoken punctuation (3.12.2, veldi420 in #cf-voice) ----------------------
+# Said marks stand as private characters until the style is done: Casual and No full stops
+# take out what the engine put in, never a mark the player asked for.
+_SAID = {"question mark": "\ue001", "exclamation mark": "\ue002", "exclamation point": "\ue002", "comma": "\ue003"}
+_MARK = {"\ue001": "?", "\ue002": "!", "\ue003": ","}
+_SAID_RE = re.compile(r"(?P<before>(?:\b(?:a|an|the|my|your|big)\s+)?)"
+                      r"[\s,.!?;:]*\b(?P<what>question[\s-]+mark|exclamation[\s-]+(?:mark|point)|comma)\b(?P<after>[,.!?;:]*)\s*",
+                      re.IGNORECASE)
+
+
+def say_marks(text):
+    """(pure, English) "are you ready question mark" -> "are you ready?" with the mark as a private
+    character (see _MARK). "a question mark" / "the comma" are about the word: left alone."""
+    def put(m):
+        if m.group("before"):
+            return m.group(0)
+        said = _SAID[" ".join(re.split(r"[\s-]+", m.group("what").lower()))]
+        # (Fast WoW writes some said marks itself: "what question mark exclamation mark" -> "What question mark!")
+        return said + ("\ue002" if said == "\ue001" and "!" in m.group("after") else "") + " "
+    text = re.sub(r"(?<=\w)\s+([?!,])", r"\1", _SAID_RE.sub(put, text or ""))  # ("summon me ?")
+    text = re.sub("([\ue001-\ue003]) (?=[\ue001-\ue003])", r"\1", text)  # ("??", "?!")
+    return re.sub("([\ue001\ue002] )(\\w)", lambda m: m.group(1) + m.group(2).upper(), text).strip()
+
+
+def show_marks(text):
+    for k, v in _MARK.items():
+        text = text.replace(k, v)
+    return text
+
+
 # ---- style ------------------------------------------------------------------
 _END = ".。．"
 _PUNCT = set(".,!?;:…\"“”«»¡¿。、，！？：；")
@@ -192,10 +222,12 @@ def split_prefix(line):
     return (m.group(1), m.group(2)) if m else ("", line or "")
 
 
-def write_line(line, how="normal", digits=True, swaps=(), lang="en"):
+def write_line(line, how="normal", digits=True, swaps=(), lang="en", marks=False):
     """(pure) The routed line as the player wants it written: the chat command in
-    front is left alone; the words get digits, swaps, then the style."""
+    front is left alone; the words get said marks, digits, swaps, then the style."""
     prefix, words = split_prefix(line)
+    if marks and lang == "en":
+        words = say_marks(words)
     if digits:
         words = to_digits(words, lang)
     if swaps:
@@ -203,7 +235,7 @@ def write_line(line, how="normal", digits=True, swaps=(), lang="en"):
     words = style(words, how)
     if not words.strip():
         return None
-    return prefix + words
+    return prefix + show_marks(words)
 
 
 # ---- the language it came out in --------------------------------------------

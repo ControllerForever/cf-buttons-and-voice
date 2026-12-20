@@ -32,7 +32,7 @@ DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}],
             "overlay": True, "wow_words": True, "custom_words": [], "mic": "",
             # (3.10, #cf-voice feedback: the same as the Windows app's talk_style / talk_digits /
             # talk_swaps / talk_translate / talk_wow_only)
-            "style": "normal", "digits": True, "swaps": [], "translate": "", "wow_only": False}
+            "style": "normal", "digits": True, "marks": True, "swaps": [], "translate": "", "wow_only": False}
 RELEASES = "https://api.github.com/repos/ControllerForever/cf-buttons-and-voice/releases/latest"
 ZIP_URL = "https://github.com/ControllerForever/cf-buttons-and-voice/releases/latest/download/cf-voice.zip"
 
@@ -41,7 +41,7 @@ def core_config(cfg):
     """(pure) Our settings under the Windows app's names, for the shared helpers."""
     return {"talk_language": cfg.get("language", "en"), "talk_model": cfg.get("engine"),
             "talk_translate": cfg.get("translate") or None, "talk_style": cfg.get("style", "normal"),
-            "talk_digits": cfg.get("digits", True), "talk_swaps": cfg.get("swaps") or []}
+            "talk_digits": cfg.get("digits", True), "talk_marks": cfg.get("marks", True), "talk_swaps": cfg.get("swaps") or []}
 
 
 def newer(latest, mine):
@@ -303,9 +303,9 @@ class Service:
             took = time.time() - t
             self.last_heard = text or "(nothing)"
             import cf_text
-            how, digits, swaps, out_lang = core.write_settings(core_config(cfg))
+            how, digits, swaps, out_lang, marks = core.write_settings(core_config(cfg))
             line = core.route_text(text, channel, out_lang) if text else None
-            line = cf_text.write_line(line, how, digits, swaps, out_lang) if line else None
+            line = cf_text.write_line(line, how, digits, swaps, out_lang, marks) if line else None
             if line and cfg.get("wow_only"):
                 import deck_inject
                 if not deck_inject.wow_in_front():

@@ -25,7 +25,7 @@ It's a [Decky Loader](https://decky.xyz) plugin and the Steam Deck twin of the W
 - Say the channel first to switch: "party ready", "raid pull in ten", "whisper on my way". Say "cancel" to throw a line away.
 - **Sending:** Open chat when I press it, Send it when I let go (off = the line waits in chat for you to check; press your talk button again to send it), Wait before sending (tap your talk button in that time to throw the line away), Close chat after sending (only if your chat stays open, otherwise it opens the game menu), Only type into WoW (in Desktop Mode, Discord or a browser in front gets nothing).
 - **Type it in:** live translation - speak your language, typed in another (any language into English; English to and from the European languages).
-- **Writing:** Text style (Normal / No full stops / Casual = lowercase, no punctuation), Numbers as digits ("pull in 10"), Word swaps (`them = dem, you = ya`).
+- **Writing:** Text style (Normal / No full stops / Casual = lowercase, no punctuation), Numbers as digits ("pull in 10"), Spoken punctuation (say "question mark"), Word swaps (`them = dem, you = ya`).
 - **Listening:** Always listening (wired / USB mic: catches the first word), Sound cues, Show the words on screen (a Steam notification with each line), Microphone, Test microphone.
 - **Words:** WoW words (zones, spells, LFG / OOM... spelt the game's way) and Your own words (characters, guild, friends).
 

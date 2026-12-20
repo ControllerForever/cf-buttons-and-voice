@@ -24,6 +24,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 - Use a button that does nothing else in the game: a back paddle (set it up under Back Buttons first), an F key your controller software (Steam Input, iCUE...) sends for a paddle, a mouse side button, or **any keyboard key** you don't use (a numpad key, say).
 - A keyboard key that would type (letters, numbers, numpad...) only talks while the app is open: the game doesn't get it, so a held Numpad 5 won't type 55555 into chat. F keys and mouse buttons still reach the game too.
 - In Controller Forever, put the **Voice Talk (app button)** bind on that same button (All Keybinds, Windows group). It does nothing itself - it keeps the spot so you don't put a spell there, and shows the picture.
+- **Paddle not picked up?** Press **Pick a key** and choose the key its program sends. On a **ROG Ally**, a button set up for one game in Armoury Crate only works while that game is in front: set it under Settings > Control Mode > Configure too, for Gamepad Mode and Desktop Mode, and turn off Set as Secondary Function.
 - Hold LT or RT while you press **+ Add Talk Button** to make a trigger combination (for example LT + a paddle).
 
 **Speaks to** (one talk button each, if you like)
@@ -44,6 +45,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 **Writing** (3.10)
 - **Text style** - *Normal* (as heard), *No full stops*, or *Casual*: all lowercase, no punctuation ("ready to pull in 10" instead of "Ready to pull in ten.").
 - **Numbers as digits** - on: "pull in ten" is typed "pull in 10", "twenty five gold" is "25 gold" ("that one" stays a word).
+- **Spoken punctuation** (English, from 3.12.2) - on: say "question mark", "exclamation mark" or "comma" and it types the mark, in every text style. "A question mark" stays words. The engines also put marks in by themselves; Casual takes those out, and with Fast WoW sometimes a said one too.
 - **Word swaps** - your own: one per line, `what it hears = what it types` (`them = dem`, `you = ya`, `are you = r u`). **Add troll talk** fills in a fun set.
 - **Type it in** - live translation: speak your language, it's typed in another. Any language into English (Whisper), and English to and from Deutsch, Nederlands, Svenska, Français, Español, Italiano, Português and Русский (Canary, about 1 s). It's machine translation: short, simple lines come out best. Say the channel first in the language you speak ("Groep, ...") - it's translated along with the line.
 

@@ -731,6 +731,52 @@ class Feedback310(unittest.TestCase):
         self.assertEqual(wow_vocab.correct_other("Wir gehen nach Sturmwind.", "de"), "Wir gehen nach Sturmwind.")
 
 
+class Talk3122(unittest.TestCase):
+    """3.12.2: spoken punctuation (veldi420), a talk key from a list and short taps (baharris906172, ROG Ally)."""
+
+    def test_marks(self):
+        import cf_text
+        w = lambda t, how="normal", **k: cf_text.write_line(t, how, marks=True, **k)
+        for said, want in (("Are you ready question mark", "Are you ready?"), ("Are you ready? Question mark.", "Are you ready?"),
+                           ("/p Wait, comma, tank first.", "/p Wait, tank first."), ("Nice one exclamation point", "Nice one!"),
+                           ("Ready question mark let's go exclamation mark", "Ready? Let's go!"), ("Question mark", "?"),
+                           ("Can someone summon me ?", "Can someone summon me?"), ("What question mark!", "What?!"),
+                           ("What question mark question mark", "What??"), ("What question mark exclamation mark", "What?!"),
+                           ("pull in ten question mark", "pull in 10?"), ("/g Question-mark.", "/g ?"),
+                           ("There is a question mark over his head.", "There is a question mark over his head."),
+                           ("So many question marks.", "So many question marks."), ("Keep your dots up.", "Keep your dots up."),
+                           ("He is in command.", "He is in command.")):
+            self.assertEqual(w(said), want)
+        self.assertEqual(w("Are you there, question mark.", "casual"), "are you there?")
+        self.assertEqual(w("Hey comma come here.", "casual"), "hey, come here")
+        self.assertEqual(w("Ready question mark.", "nostop"), "Ready?")
+        self.assertEqual(w("bereit question mark", lang="de"), "bereit question mark")
+        self.assertEqual(cf_text.write_line("Ready question mark"), "Ready question mark")
+        self.assertEqual(w("are you ready question mark", swaps=[("are you", "r u")]), "r u ready?")
+        self.assertTrue(core.write_settings(core.load_config(os.path.join(tempfile.mkdtemp(), "none.json")))[4])
+
+    def test_key_list(self):
+        keys = core.keys_to_pick()
+        self.assertEqual(sorted(keys), sorted(core.TALK_KEYS))
+        self.assertEqual([core.key_name(k) for k in keys[:24]], ["F%d" % i for i in range(1, 25)])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows")
+    def test_short_tap(self):
+        """A key down and up at once, sent by another program, is learned."""
+        import ctypes, time, cf_keyhook
+        h = cf_keyhook.KeyHook()
+        h.start()
+        time.sleep(0.5)
+        if not h.ok:
+            self.skipTest("no hook here")
+        tap = lambda: [ctypes.windll.user32.keybd_event(0x87, 0, f, 0) for f in (0, 2)]  # (F24: does nothing)
+        tap(); time.sleep(0.2)
+        self.assertEqual(h.take_tapped(), set())  # (not learning: nothing is noted)
+        h.learn(True); tap(); time.sleep(0.2)
+        self.assertIn(0x87, h.take_tapped())
+        h.learn(False)
+
+
 class WindowsUpdate311(unittest.TestCase):
     """3.11: the Windows app updates itself from GitHub."""
 

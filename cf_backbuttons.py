@@ -74,7 +74,9 @@ class Pads(threading.Thread):
                 busy = self.mapper.busy()
             # (3.11: keys acting as modifiers on the virtual pad are looked at every 5 ms)
             fast = self.mirror is not None and self.mirror.on()
-            event = pygame.event.wait(5 if fast else 8 if busy else 50)
+            # (3.12.2: while a talk key is being added, or one is set: every 15 ms, for quick taps)
+            keys = self.learning or core.keyboard_talk_keys(self.mapper.config)
+            event = pygame.event.wait(5 if fast else 8 if busy else 15 if keys else 50)
             with self.lock:
                 for key in self.mapper.tick(time.monotonic()):
                     self.out.put(("press", "", "", key))
@@ -108,6 +110,8 @@ class Pads(threading.Thread):
             import cf_keyhook
             self.hook = cf_keyhook.KeyHook()
             self.hook.start()
+        if not learning and self.hook.learning:
+            self.hook.learn(False)
         if self.asleep and not learning:
             if self.hook.watch or self.hook.watch_any:
                 self.hook.set_watch(set())
@@ -137,7 +141,11 @@ class Pads(threading.Thread):
             # that pressed the Add button - don't count)
             self.learn_armed = True
             self.keys_held = now
+            self.hook.learn(True)
             return
+        if learning:
+            # (3.12.2: a tap too short to be seen held; a key held since before only repeats)
+            now |= self.hook.take_tapped() & set(core.TALK_KEYS)
         if not learning:
             self.learn_armed = False
         downs, ups = core.key_changes(self.keys_held, now)
@@ -362,9 +370,9 @@ class Pads(threading.Thread):
 
         def type_text(text):
             import cf_text
-            how, digits, swaps, out_lang = core.write_settings(config)
+            how, digits, swaps, out_lang, marks = core.write_settings(config)
             line = core.route_text(text, channel, out_lang) if text else None
-            line = cf_text.write_line(line, how, digits, swaps, out_lang) if line else None
+            line = cf_text.write_line(line, how, digits, swaps, out_lang, marks) if line else None
             if line and config.get("talk_wow_only") and not wow_in_front():
                 core.note("heard %r but WoW isn't in front any more (%s): not typed" % (text, front_title()))
                 self.out.put(("overlay", "(Not typed: WoW isn't in front. To allow other windows, turn off Only type into WoW)"))
@@ -921,10 +929,45 @@ def main_window():
             f.title.pack_configure(padx=(10, 0))
             label(f.line, t["device"], fg=C["dim"], font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
             cf_ui.icon_button(right, "\uE711", lambda i=i: remove_talk(i), C, C["red"], "Remove").pack(side="right")
+        if learn_box.get("missed"):
+            _, right = cf_ui.row(talks_box, C, "Nothing came in", "Your button may not reach the app. Pick a key lets you choose its key from a list")
+            ttk.Button(right, text="What to check", style="Accent.TButton", command=talk_help).pack(side="right")
+
+    def talk_missed(on):
+        """The "Nothing came in" row under the talk buttons, there only after a miss."""
+        if bool(learn_box.get("missed")) != on:
+            learn_box["missed"] = on
+            talk_label()
+
+    def pick_key():
+        pads.learning = False
+        pick_channel(core.KEYBOARD, "Keyboard", None, "", "key")
+
+    def talk_help():
+        _, inner, done = sync_sheet("Nothing came in?", "The button has to reach the app as a controller button or a key.")
+        for title, steps in (
+            ("ROG Ally (Armoury Crate)", (
+                "A button set up for one game only works while that game is in front, so CF Voice may never see it.",
+                "Go to Settings > Control Mode > Configure. Give the back button the same key (F9, if WoW doesn't use it) "
+                "in both Gamepad Mode and Desktop Mode. Do the same in your WoW game profile if you have one.",
+                "Turn off Set as Secondary Function for that button.",
+                "Come back and press + Add Talk Button, or Pick a key and choose the key you gave it.")),
+            ("Other paddles", (
+                "Give the paddle a key in its own program (iCUE, Steam Input...). F13 to F24 do nothing by themselves.",
+                "No program? Try the controller's other mode (XInput / DInput / Switch).",
+                "Then press Pick a key and choose the key you gave it."))):
+            card_ = group(inner, title)
+            for n, t in enumerate(steps, 1):
+                f_ = tk.Frame(card_, bg=C["pan"])
+                f_.pack(fill="x", padx=14, pady=5)
+                label(f_, str(n), fg=C["gold"], font=("Segoe UI Semibold", 10)).pack(side="left", anchor="n", padx=(0, 10))
+                label(f_, t, wraplength=int(680 * S)).pack(side="left", anchor="w")
+        done()
 
     def set_talk_button():
         # (10-20: an F key works too - a paddle iCUE sends as a key - so no
         # controller is needed for that)
+        talk_missed(False)
         pads.learn_armed = False
         pads.learning = "talk"
         learn_box["deadline"] = time.time() + 10
@@ -941,17 +984,32 @@ def main_window():
         win.configure(bg=C["bg"])
         win.transient(root)
         win.grab_set()
-        tk.Label(win, text="%s%s on %s" % (core.MODS_LABEL[mods], label_, device),
-                 font=("Segoe UI Semibold", 10)).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
+        key_box, keys = None, core.keys_to_pick()
+        if button is None:  # (3.12.2: the key from a list, for a paddle that only sends it inside the game)
+            tk.Label(win, text="Key", font=("Segoe UI Semibold", 10)).grid(row=0, column=0, sticky="w", **pad)
+            key_box = ttk.Combobox(win, values=[core.key_name(vk) for vk in keys], state="readonly", width=14, height=16)
+            key_box.set(core.key_name(0x7C))  # (F13)
+            key_box.grid(row=0, column=1, sticky="w", **pad)
+        else:
+            tk.Label(win, text="%s%s on %s" % (core.MODS_LABEL[mods], label_, device),
+                     font=("Segoe UI Semibold", 10)).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
         tk.Label(win, text="Speaks to").grid(row=1, column=0, sticky="w", **pad)
         box = ttk.Combobox(win, values=[lab for _, lab, _ in core.CHANNELS], state="readonly", width=14)
         box.set(core.CHANNELS[0][1])
         box.grid(row=1, column=1, sticky="w", **pad)
         tk.Label(win, fg=C["dim"], wraplength=340, justify="left", font=("Segoe UI", 9),
-                 text="Tip: say the channel first to switch: \"party ready\", \"whisper on my way\". "
+                 text=("Pick the key your paddle's program sends (Armoury Crate, iCUE...). F13 - F24 do nothing in WoW by themselves.\n\n"
+                       if button is None else "") +
+                      "Tip: say the channel first to switch: \"party ready\", \"whisper on my way\". "
                       "Say \"cancel\" to throw a line away.").grid(row=2, column=0, columnspan=2, sticky="w", **pad)
 
         def ok():
+            nonlocal button, label_, device, kind
+            if key_box is not None:
+                button = keys[key_box.current()]
+                label_, device = core.key_name(button), "Mouse" if button in core.MOUSE_KEYS else "Keyboard"
+                kind = "key" if core.key_is_spare(button) else "typing" if core.key_is_swallowed(button) else "regular"
+            learn_box["missed"] = False
             key = "default"
             for k, lab, _ in core.CHANNELS:
                 if lab == box.get():
@@ -966,7 +1024,9 @@ def main_window():
         ttk.Button(win, text="Save", style="Accent.TButton", command=ok).grid(row=3, column=0, **pad)
         ttk.Button(win, text="Cancel", style="Ghost.TButton", command=win.destroy).grid(row=3, column=1, **pad)
 
-    ttk.Button(buttons_row(pv), style="Accent.TButton", text="+ Add Talk Button", command=set_talk_button).pack(side="left")
+    row_ = buttons_row(pv)
+    ttk.Button(row_, style="Accent.TButton", text="+ Add Talk Button", command=set_talk_button).pack(side="left")
+    ttk.Button(row_, style="Ghost.TButton", text="Pick a key", command=pick_key).pack(side="left", padx=(10, 0))
 
     # ---- options
     open_var = tk.BooleanVar(value=config.get("talk_open_chat", True))
@@ -977,10 +1037,12 @@ def main_window():
     overlay_var = tk.BooleanVar(value=config.get("talk_overlay", True))
     wowonly_var = tk.BooleanVar(value=config.get("talk_wow_only", False))
     digits_var = tk.BooleanVar(value=config.get("talk_digits", True))
+    marks_var = tk.BooleanVar(value=config.get("talk_marks", True))
 
     def options_changed(*_):
         config["talk_open_chat"], config["talk_send"], config["talk_close"] = bool(open_var.get()), bool(send_var.get()), bool(close_var.get())
         config["talk_wow_only"], config["talk_digits"] = bool(wowonly_var.get()), bool(digits_var.get())
+        config["talk_marks"] = bool(marks_var.get())
         config["talk_always"], config["talk_sounds"], config["talk_overlay"] = bool(always_var.get()), bool(sounds_var.get()), bool(overlay_var.get())
         save()
         voice.set_always(config["talk_always"] and not pads.asleep, config.get("talk_mic"))
@@ -1170,7 +1232,8 @@ def main_window():
         save()
 
     style_box.bind("<<ComboboxSelected>>", style_changed)
-    toggles(b, [("Numbers as digits", digits_var, "\"pull in ten\" is typed \"pull in 10\"")])
+    toggles(b, [("Numbers as digits", digits_var, "\"pull in ten\" is typed \"pull in 10\""),
+                ("Spoken punctuation", marks_var, "Say \"question mark\", \"exclamation mark\" or \"comma\" (English)")])
 
     def swaps_editor():
         def done(text):
@@ -2243,7 +2306,8 @@ def main_window():
     def poll():
         if pads.learning == "talk" and time.time() > learn_box["deadline"]:
             pads.learning = False
-            status_var.set("Nothing came in. Try + Add Talk Button again.")
+            status_var.set("Nothing came in.")
+            talk_missed(True)
         elif pads.learning and time.time() > learn_box["deadline"]:
             pads.learning = False
             status_var.set("Nothing came in. Your controller may not send that paddle to Windows: try its other "

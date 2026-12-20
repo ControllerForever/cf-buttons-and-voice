@@ -29,6 +29,7 @@ type Config = {
   mic: string;
   style: string;
   digits: boolean;
+  marks: boolean;
   swaps: string[];
   translate: string;
   wow_only: boolean;
@@ -357,6 +358,14 @@ function Content() {
             description={'"pull in ten" is typed "pull in 10".'}
             checked={!!cfg.digits}
             onChange={(v) => change("digits", v)}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Spoken punctuation"
+            description={'Say "question mark", "exclamation mark" or "comma" (English).'}
+            checked={!!cfg.marks}
+            onChange={(v) => change("marks", v)}
           />
         </PanelSectionRow>
         <PanelSectionRow>

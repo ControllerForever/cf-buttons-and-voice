@@ -188,7 +188,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.12.1"
+VERSION = "3.12.2"
 
 
 class WaitingLine:
@@ -468,6 +468,14 @@ def key_name(vk):
     return TALK_KEYS.get(vk, "Key %d" % vk)
 
 
+def keys_to_pick():
+    """(pure, 3.12.2) Every key a talk button can be, for the list: F keys, mouse side buttons, numpad
+    first (what a paddle program sends), then the rest by name."""
+    first = list(F_KEYS) + list(MOUSE_KEYS) + list(range(0x60, 0x70))
+    first = [vk for vk in first if vk in TALK_KEYS]
+    return first + sorted((vk for vk in TALK_KEYS if vk not in first), key=lambda vk: (len(TALK_KEYS[vk]) > 1, TALK_KEYS[vk]))
+
+
 def key_is_spare(vk):
     """(pure) a key that does nothing in WoW or chat by itself: F13 - F24
     and the mouse side buttons. Others still type or do their own job - the
@@ -644,6 +652,7 @@ def load_config(path=None):
             # typing only into WoW
             "talk_style": data.get("talk_style") if data.get("talk_style") in ("normal", "nostop", "casual") else "normal",
             "talk_digits": data.get("talk_digits") is not False,
+            "talk_marks": data.get("talk_marks") is not False,  # (3.12.2: "question mark" -> ?)
             "talk_swaps": _clean_swaps(data.get("talk_swaps")),
             "talk_translate": data.get("talk_translate") if data.get("talk_translate") in LANGUAGE_NAME else None,
             "talk_wow_only": data.get("talk_wow_only") is True,
@@ -725,10 +734,10 @@ def is_wow_window(exe, title=""):
 
 
 def write_settings(config):
-    """(pure) The settings for cf_text.write_line: (style, digits, swaps, language)."""
+    """(pure) The settings for cf_text.write_line: (style, digits, swaps, language, said marks)."""
     import cf_text
     return (config.get("talk_style", "normal"), config.get("talk_digits", True),
-            cf_text.parse_swaps(config.get("talk_swaps") or []), typed_language(config))
+            cf_text.parse_swaps(config.get("talk_swaps") or []), typed_language(config), config.get("talk_marks", True))
 
 
 def _clean_words(words):
