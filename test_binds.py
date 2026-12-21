@@ -373,6 +373,108 @@ class SentTalkKey3125(unittest.TestCase):
             user32.PostThreadMessageW(box["tid"], 0x12, 0, 0)
 
 
+class HiddenPadComesBack3126(unittest.TestCase):
+    """3.12.6: CF Voice killed with hiding on left the real controller dead in every game."""
+    FAKE = r"""
+import sys, json, os
+P = os.environ["CF_FAKE_HIDE"]
+st = json.load(open(P)) if os.path.exists(P) else {"list": [], "on": False}
+a = sys.argv[1:]
+while a:
+    c = a.pop(0)
+    if c in ("--cloak-on", "--cloak-off"): st["on"] = c == "--cloak-on"
+    elif c == "--cloak-state": print("--cloak-on" if st["on"] else "--cloak-off")
+    elif c == "--dev-list": [print('--dev-hide "%s"' % d) for d in st["list"]]
+    elif c == "--dev-hide": st["list"] = [d for d in st["list"] if d != a[0]] + [a.pop(0)]
+    elif c == "--dev-unhide": st["list"] = [d for d in st["list"] if d != a[0]]; a.pop(0)
+json.dump(st, open(P, "w"))
+"""
+    VICTIM = r"""
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import cf_hide
+cf_hide.cli_cmd = lambda: [sys.executable, sys.argv[2]]
+cf_hide.xusb_devices = lambda: []
+cf_hide.sign_in = lambda args: None
+print(cf_hide.hide([r"HID\VID_045E&PID_028E&IG_04\a&3(5)9&0", r"USB\VID_045E&PID_028E\8&1"]), flush=True)
+time.sleep(60)
+"""
+
+    def test_plan(self):
+        import cf_hide as h
+        # nobody else: ours hidden, all taken back
+        mine, keep, args = h.plan(["A"], [], False, {"mine": [], "keep_cloak": False})
+        self.assertEqual((mine, keep, args), (["A"], False, ["--dev-hide", "A", "--cloak-on"]))
+        self.assertEqual(h.undo_args(mine, keep), ["--dev-unhide", "A", "--cloak-off"])
+        # another program hides O: it stays, before and after, also over a crash of ours
+        mine, keep, args = h.plan(["A", "O"], ["O"], True, {"mine": [], "keep_cloak": False})
+        self.assertEqual((mine, keep), (["A"], True))
+        self.assertNotIn("O", args)
+        self.assertEqual(h.undo_args(mine, keep), ["--dev-unhide", "A"])
+        self.assertEqual(h.plan(["B"], ["O", "A"], True, {"mine": ["A"], "keep_cloak": True}),
+                         (["B"], True, ["--dev-unhide", "A", "--dev-hide", "B", "--cloak-on"]))
+        # left by 3.12.5 or older (no file): the list was ours
+        self.assertEqual(h.plan(["A"], ["OLD", "A"], True, None),
+                         (["A"], False, ["--dev-unhide", "OLD", "--dev-hide", "A", "--cloak-on"]))
+        # a virtual pad never stays on the list
+        self.assertIn("V", h.plan(["A"], ["V"], True, {"mine": [], "keep_cloak": False}, {"V"})[2])
+
+    def test_sign_in_line(self):
+        import cf_hide as h
+        line = h.sign_in_line([h.CLI_PATHS[0]], ["--dev-unhide", "X" * 90, "--dev-unhide", "Y" * 90, "--cloak-off"])
+        self.assertLess(len(line), 260)
+        self.assertIn(' --cloak-off <nul', line)
+        # (HidHideCLI doesn't know a switch in quotes, and still answers 0)
+        self.assertNotIn('"--', line + h.guard_line([h.CLI_PATHS[0]], ["--dev-unhide", "A&B", "--cloak-off"]))
+        self.assertNotIn("XXX", line)
+
+    def test_virtual_pad_gone(self):
+        import cf_mirror
+
+        class Pad:
+            report = type("R", (), {})()
+
+            def update(self):
+                raise RuntimeError("Error: VIGEM_ERROR_TARGET_NOT_PLUGGED_IN")
+        m = cf_mirror.Mirror()
+        m.pad = Pad()
+        self.assertFalse(m.works())
+        Pad.update = lambda self: None
+        m.broken = False
+        self.assertTrue(m.works())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows")
+    def test_killed(self):
+        """Really killed, alone and with its whole process tree."""
+        import json, os, subprocess, tempfile, time
+        here = os.path.dirname(os.path.abspath(__file__))
+        for how in (["/F"], ["/T", "/F"]):
+            d = tempfile.mkdtemp()
+            for name, text in (("fake.py", self.FAKE), ("victim.py", self.VICTIM)):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(text)
+            state = os.path.join(d, "st.json")
+            p = subprocess.Popen([sys.executable, os.path.join(d, "victim.py"), here, os.path.join(d, "fake.py")],
+                                 stdout=subprocess.PIPE, text=True, env=dict(os.environ, CF_FAKE_HIDE=state, APPDATA=d))
+            self.assertEqual(p.stdout.readline().strip(), "True")
+            with open(state) as f:
+                self.assertEqual((lambda s: (s["on"], len(s["list"])))(json.load(f)), (True, 2))
+            subprocess.run(["taskkill", "/PID", str(p.pid)] + how, capture_output=True)
+            p.wait()
+            p.stdout.close()
+            got = None
+            for _ in range(60):
+                time.sleep(0.1)
+                try:
+                    with open(state) as f:
+                        got = json.load(f)
+                except ValueError:
+                    continue
+                if not got["on"]:
+                    break
+            self.assertEqual(got, {"list": [], "on": False}, how)
+
+
 class Drivers311(unittest.TestCase):
     def test_pick_asset(self):
         import cf_drivers

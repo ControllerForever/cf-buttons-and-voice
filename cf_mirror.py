@@ -88,6 +88,7 @@ class Mirror:
         self.lock = threading.Lock()
         self.started_at = 0.0
         self.problem = ""
+        self.broken = False  # (the driver refused a report: the virtual pad is gone)
         self.last = None
 
     def start(self):
@@ -95,7 +96,7 @@ class Mirror:
             import vgamepad
             self.pad = vgamepad.VX360Gamepad()
             self.started_at = time.time()
-            self.problem = ""
+            self.problem, self.broken = "", False
             self.push(force=True)
             return True
         except Exception as err:
@@ -167,3 +168,9 @@ class Mirror:
                 self.pad.update()
             except Exception as err:
                 self.problem = "Virtual controller stopped: %s" % err
+                self.broken = True
+
+    def works(self):
+        """Asks the driver by sending the same report again (3.12.6)."""
+        self.push(force=True)
+        return self.on() and not self.broken

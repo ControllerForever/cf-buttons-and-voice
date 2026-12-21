@@ -1334,8 +1334,7 @@ def main_window():
     vstat_var = tk.StringVar(value="")
     vf, vright = cf_ui.row(vcard, C, "")
     vf.title.configure(textvariable=vstat_var, fg=C["mut"], font=("Segoe UI", 9), wraplength=int(330 * S), justify="left")
-    ttk.Button(vright, style="Ghost.TButton", text="Show my controller", command=lambda: (
-        cf_hide.show_all(), vstat_var.set("WoW sees your real controller again."))).pack(side="right")
+    ttk.Button(vright, style="Ghost.TButton", text="Show my controller", command=lambda: show_mine()).pack(side="right")
     mirror = cf_mirror.Mirror()
     # (3.11, owner: "Add install button") the two free drivers it needs, one click
     import cf_drivers
@@ -1392,41 +1391,76 @@ def main_window():
         vstat_var.set("On" if config.get("virtual_pad") else "Off")
 
     def vpad_start():
+        if mirror.on():
+            return
+        if not vpad_try() and cf_hide.cli() and cf_hide.leftover():
+            cf_hide.show_all()  # (3.12.6: a copy that died left it hidden, and there's no virtual pad now)
+
+    def vpad_try():
         exe = os.path.abspath(sys.executable)
         if drivers_shown():
             vstat_var.set("Needs %s first: Install Drivers." % " and ".join(d["name"] for d in cf_drivers.missing()))
-            return
+            return False
         problem = cf_hide.setup(exe)
         if problem:
             vstat_var.set(problem)
-            return
+            return False
         # (the real pads are listed BEFORE the virtual one exists: it must never end up hidden too)
         paths = cf_hide.wanted()
         if not mirror.start():
             vstat_var.set(mirror.problem)
-            return
+            return False
         pads.mirror = mirror
-        cf_hide.hide(paths)
+        try:
+            cf_hide.hide(paths)
+        except Exception as err:
+            core.note("hiding failed: %s" % err)
         hide_box["paths"] = set(paths)
         core.note("virtual controller on; hid %d controller part(s) from games" % len(paths))
         vstat_var.set("On: WoW sees the virtual controller (real one hidden).")
         if not paths:
             vstat_var.set("On. No real controller found yet: it's hidden as soon as it turns on.")
+        return True
 
-    hide_box = {"paths": set(), "busy": False}
+    hide_box = {"paths": set(), "busy": False, "fails": 0}
+
+    def vpad_lost():
+        """(3.12.6) The virtual pad died, or nothing copies onto it any more: the real one must come
+        back, or no controller works at all. Tried again after 10 s, three times at most."""
+        why = mirror.problem or "The controller reader stopped."
+        core.note("virtual controller lost: %s" % why)
+        vpad_stop()
+        hide_box["fails"] += 1
+        again = pads.is_alive() and hide_box["fails"] <= 3
+        vstat_var.set("The virtual controller stopped, so WoW sees your real one again. "
+                      + ("Trying again in 10 seconds." if again else "Close CF Voice and open it again to use it."))
+        if again:
+            root.after(10000, lambda: vpad_start() if config.get("virtual_pad") and not pads.asleep else None)
+
+    def show_mine():
+        """Show my controller: with the virtual one still on, the real one would be hidden again."""
+        if vpad_var.get():
+            vpad_var.set(False)
+            vpad_changed()
+        ok = cf_hide.show_all()
+        vstat_var.set("WoW sees your real controller again. The virtual controller is off." if ok else
+                      "HidHide is busy with another program. Close its window and press this again.")
 
     def rehide():
         """(owner's Scuf, 12-17) a wireless pad that wakes up or reconnects comes back with a new id:
         every 3 s while the virtual controller is on, hide whatever real pads are there now."""
         if hide_box["busy"] or not mirror.on():
             return
+        if not mirror.works() or not pads.is_alive():
+            vpad_lost()
+            return
         hide_box["busy"] = True
 
         def work():
             try:
                 want = set(cf_hide.wanted())
-                if mirror.on() and want and (want != hide_box["paths"] or not cf_hide.hidden_now()):
-                    cf_hide.hide(sorted(want))
+                if mirror.on() and want and (want != hide_box["paths"] or not cf_hide.is_hidden(want)) \
+                        and cf_hide.hide(sorted(want), mirror.on):
                     core.note("virtual controller: hid %d controller part(s) again (a pad came back)" % len(want))
                     hide_box["paths"] = want
             except Exception as err:
@@ -1462,7 +1496,7 @@ def main_window():
     globals_box["vpad_stop"] = vpad_stop
     if config.get("virtual_pad") and not (config.get("open_with_wow") and not cf_wowwatch.wow_running()):
         root.after(2500, vpad_start)  # (after the real pads are found, so the new one is ours)
-    elif cf_hide.cli() and cf_hide.hidden_now():
+    elif cf_hide.cli() and cf_hide.leftover():
         cf_hide.show_all()  # (left on by a crash: show the real controller again)
 
     # timing (Steam Input's long press time / double press gap)
