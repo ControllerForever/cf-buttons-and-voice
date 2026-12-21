@@ -128,7 +128,9 @@ class Pads(threading.Thread):
         swallow = set() if learning else set(vk for vk in talk_keys if core.key_is_swallowed(vk))
         if swallow != set(self.hook.watch):
             self.hook.set_watch(swallow)
-        swallow_any = set() if learning or not mirror_on else set(acts)
+        # (montholdpickle: Steam Input sends a trackpad's Numpad 7 the way a program does, so the press
+        # that sends the line typed a 7 too: typing talk keys are held back whoever sends them)
+        swallow_any = swallow | (set() if learning or not mirror_on else set(acts))
         if swallow_any != set(self.hook.watch_any):
             self.hook.set_watch_any(swallow_any)
         watch = list(core.TALK_KEYS) if learning else list(talk_keys) + list(acts)

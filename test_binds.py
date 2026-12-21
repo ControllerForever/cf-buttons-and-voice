@@ -296,6 +296,83 @@ class PaddleKeys311(unittest.TestCase):
         self.assertNotIn("dwExtraInfo=0)", src)
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows")
+class SentTalkKey3125(unittest.TestCase):
+    """#cf-voice montholdpickle: Steam Input sends Numpad 7 for a trackpad; the press that sends the
+    line also typed a 7. A hook set up first (so it's asked last) stands in for the game: it notes
+    what gets through and eats it, so nothing is ever typed on this PC."""
+
+    def test_sent_key_kept_out(self):
+        import ctypes, threading, time
+        from ctypes import wintypes
+        import cf_backbuttons, cf_backbuttons_core as core
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        PROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SetWindowsHookExW.argtypes = (ctypes.c_int, PROC, wintypes.HINSTANCE, wintypes.DWORD)
+        user32.SetWindowsHookExW.restype = wintypes.HHOOK
+        user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
+        user32.CallNextHookEx.argtypes = (wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.CallNextHookEx.restype = ctypes.c_ssize_t
+        user32.keybd_event.argtypes = (wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t)
+        NUM7, through, box = 0x67, [], {"up": threading.Event()}
+
+        def game(code, wparam, lparam):
+            if code == 0:
+                vk, _, flags = (ctypes.c_uint32 * 3).from_address(lparam)
+                if vk == NUM7 and flags & 0x10:  # (sent by a program: this test)
+                    through.append(wparam)
+                    return 1
+            return user32.CallNextHookEx(None, code, wparam, lparam)
+
+        def pump():
+            box["cb"] = PROC(game)
+            box["tid"] = ctypes.windll.kernel32.GetCurrentThreadId()
+            box["h"] = user32.SetWindowsHookExW(13, box["cb"], None, 0)
+            box["up"].set()
+            if not box["h"]:
+                return
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                pass
+            user32.UnhookWindowsHookEx(box["h"])
+
+        threading.Thread(target=pump, daemon=True).start()
+        box["up"].wait(3)
+        if not box.get("h"):
+            self.skipTest("no hook here")
+        try:
+            config = core.load_config("no such file")
+            config["talks"] = [{"guid": core.KEYBOARD, "button": NUM7}]
+            self.assertIn(NUM7, core.keyboard_talk_keys(config))
+            pads = cf_backbuttons.Pads(config, lambda *a: None)
+            pads.voice = object()
+            talks = []
+            pads.talk = lambda c, down, channel="default": talks.append(down)
+            pads.poll_keys()
+            time.sleep(0.5)
+            self.assertTrue(pads.hook.ok)
+
+            def poll(seconds):
+                end = time.time() + seconds
+                while time.time() < end:
+                    pads.poll_keys()
+                    time.sleep(0.015)
+            for _ in range(2):  # (one press to talk, one to send)
+                user32.keybd_event(NUM7, 0x47, 0, 0)
+                poll(0.1)
+                user32.keybd_event(NUM7, 0x47, 2, 0)
+                poll(0.1)
+            self.assertEqual(through, [], "the 7 reached the game")
+            self.assertEqual(talks, [True, False, True, False])
+            user32.keybd_event(NUM7, 0x47, 0, core.OUR_KEYS)  # (what the app itself types gets through)
+            user32.keybd_event(NUM7, 0x47, 2, core.OUR_KEYS)
+            poll(0.1)
+            self.assertEqual(len(through), 2)
+            self.assertEqual(len(talks), 4)
+        finally:
+            user32.PostThreadMessageW(box["tid"], 0x12, 0, 0)
+
+
 class Drivers311(unittest.TestCase):
     def test_pick_asset(self):
         import cf_drivers
