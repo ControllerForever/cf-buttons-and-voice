@@ -188,7 +188,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.12.6"
+VERSION = "3.13"
 
 
 class WaitingLine:
@@ -199,10 +199,10 @@ class WaitingLine:
     KEEP = 30  # seconds
 
     def __init__(self, now=time.monotonic):
-        self.now, self.at = now, None
+        self.now, self.at, self.line = now, None, ""
 
-    def put(self):
-        self.at = self.now()
+    def put(self, line=""):
+        self.at, self.line = self.now(), line
 
     def clear(self):
         self.at = None
@@ -215,6 +215,13 @@ class WaitingLine:
         was = self.waiting()
         self.at = None
         return was
+
+
+def erase_count(line):
+    """(pure, 3.13) Backspaces that empty the chat box with this line in it. In gamepad mode WoW's first
+    Escape only empties the box and a second one closes it; in the classic chat style the first closes
+    it and a second opens the game menu. On an empty box one Escape closes it in both."""
+    return len(line) + 4
 
 
 def newer(latest, mine):
@@ -393,6 +400,19 @@ CANCEL_WORDS_BY_LANG = {
     "zh": ("\u53d6\u6d88", "\u7b97\u4e86"), "ko": ("\ucde8\uc18c", "\ub410\uc5b4"), "ja": ("\u30ad\u30e3\u30f3\u30bb\u30eb", "\u3084\u3081")}
 
 
+def ends_cancelled(text, words):
+    """(pure, 3.13, weakdayz) "Hello everyone, cancel": the last bit, after a pause, is a cancel word.
+    Only with a comma or full stop before it: "let's cancel" is a line like any other."""
+    import re
+    import unicodedata
+    bits = []
+    for bit in re.split(r"[,.!?;:\u2026\u2014\u2013\u3001\uff0c\u3002\uff01\uff1f\uff1b]+|\s-+\s", unicodedata.normalize("NFC", text or "").lower()):
+        bit = " ".join("".join(" " if unicodedata.category(c)[0] in "PS" and c != "'" else c for c in bit).split())
+        if bit:
+            bits.append(bit)
+    return len(bits) > 1 and bits[-1] in words
+
+
 def route_text(text, channel="default", lang="en"):
     """(pure) The line to put in chat: the button's channel in front, or the
     channel said first ("raid pull in ten"); "whisper Bob hi" -> /w Bob hi;
@@ -406,7 +426,7 @@ def route_text(text, channel="default", lang="en"):
         return _route_other(text, channel, lang)
     plain = re.sub(r"[^a-z0-9' ]", " ", text.lower())
     plain = " ".join(plain.split())
-    if plain in CANCEL_WORDS:
+    if plain in CANCEL_WORDS or ends_cancelled(text, CANCEL_WORDS):
         return None
     words = text.split()
     first = re.sub(r"[^a-z]", "", words[0].lower()) if words else ""
@@ -505,7 +525,8 @@ def _route_other(text, channel, lang):
         t = unicodedata.normalize("NFKC", t).lower()
         return " ".join("".join(" " if unicodedata.category(c)[0] in "PS" else c for c in t).split())
     p = plain(text)
-    if p in CANCEL_WORDS_BY_LANG.get(lang, ()):
+    cancel = CANCEL_WORDS_BY_LANG.get(lang, ())
+    if p in cancel or ends_cancelled(text, cancel):
         return None
     words = VOICE_CHANNELS_BY_LANG.get(lang, {})
     nospace = lang in NO_SPACE_LANGS
@@ -667,6 +688,9 @@ def load_config(path=None):
             "talk_swaps": _clean_swaps(data.get("talk_swaps")),
             "talk_translate": data.get("talk_translate") if data.get("talk_translate") in LANGUAGE_NAME else None,
             "talk_wow_only": data.get("talk_wow_only") is True,
+            # (3.13) mute in Discord while listening, and the key its Push to Mute listens to
+            "talk_hush": data.get("talk_hush") is True,
+            "talk_hush_key": data.get("talk_hush_key") if data.get("talk_hush_key") in KEYS else None,
             # (12-15: the Back Buttons part is folded away unless shown, or back buttons are set up)
             "show_back_buttons": data["show_back_buttons"] if isinstance(data.get("show_back_buttons"), bool) else bool(buttons),
             # (3.11) two back buttons together, press timing, tray, gyro
@@ -999,6 +1023,14 @@ def windows_sender():
                 return typing(down[0], down[1] if len(down) > 1 else False)
         if key == "TYPE_LETTERS":
             return typing(*down)
+        if key == "ERASE":  # (that many Backspaces in one go)
+            items = []
+            for flags in (0, KEYEVENTF_KEYUP) * down:
+                inp = INPUT(type=1)
+                inp.u.ki = KEYBDINPUT(wVk=0x08, wScan=0x0E, dwFlags=flags, time=0, dwExtraInfo=OUR_KEYS)
+                items.append(inp)
+            arr = (INPUT * len(items))(*items)
+            return sent("erase", len(items), user32.SendInput(len(items), arr, ctypes.sizeof(INPUT)))
         if key == "ENTER":
             return tap(0x0D, 0x1C)
         if key == "ESCAPE":

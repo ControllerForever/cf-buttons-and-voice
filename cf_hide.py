@@ -283,6 +283,7 @@ class Guard:
         line = '"%s" /d /s /c "start "" /b "%s" /d /s /c %s"' % (
             shell, shell, caret('"' + guard_line(cmd, args) + '"'))
         env = {k: v for k, v in os.environ.items() if k.upper() != "CF_STOP"}
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # (cf_hush's guard starts our own exe: it must unpack afresh)
         for flags in (NO_WINDOW | BREAKAWAY, NO_WINDOW):
             try:
                 p = subprocess.Popen(line, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

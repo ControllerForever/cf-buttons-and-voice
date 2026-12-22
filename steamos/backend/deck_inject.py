@@ -70,7 +70,7 @@ def _user():
 
 
 def keys(*actions):
-    """Presses keys in the game: "enter", "escape", "paste"."""
+    """Presses keys in the game: "enter", "escape", "paste", "erase:12"."""
     _keys(_user(), *actions)
 
 

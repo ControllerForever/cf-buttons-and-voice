@@ -205,6 +205,9 @@ class Service:
                     deck_inject.keys(*arg)
                 elif kind == "paste":
                     deck_inject.paste(arg, self.log)
+                elif kind == "erase":
+                    if deck_inject.wow_in_front():  # (never Backspaces in another window)
+                        deck_inject.keys("erase:%d" % arg, "escape")
                 elif kind == "sleep":
                     time.sleep(arg)
                 elif kind == "call":
@@ -253,20 +256,31 @@ class Service:
             if downs:
                 i = max(downs, key=lambda k: len(self.combos[k].buttons))
                 self.press(i)
-            elif held & {"A", "B"}:
-                self.waiting.clear()  # (sent or closed by hand)
+            elif "A" in held:
+                self.waiting.clear()  # (sent by hand)
+            elif "B" in held and not held & {"L2", "R2"}:
+                self.throw_away()
         elif edges[self.talking[0]] == "up":
             self.release()
+
+    def throw_away(self):
+        """(3.13) The line in chat, waiting or about to be sent: deleted, and chat closes."""
+        timer, self.pending = self.pending, None
+        line = self.pending_line if timer is not None else self.waiting.line if self.waiting.waiting() else None
+        if timer is not None:
+            timer.cancel()
+        self.waiting.clear()
+        if line is None:
+            return
+        self.do(("erase", core.erase_count(line)))
+        self.show("(cancelled)")
 
     def press(self, index):
         cfg = self.cfg
         channel = cfg["buttons"][index].get("channel", "group")
         if self.pending is not None:
             # (a tap while a line waits to be sent: the line is thrown away)
-            timer, self.pending = self.pending, None
-            timer.cancel()
-            self.do(("keys", ("escape",)))
-            self.show("(cancelled)")
+            self.throw_away()
             self.cancel_until = time.time() + 1.0
             self.talking = (index, channel, False)
             return
@@ -330,7 +344,7 @@ class Service:
             else:
                 self.do(("sleep", 0.1), ("paste", line))
             if grace > 0:
-                self.show("%s   (sending in %g s - tap to cancel)" % (line, grace))
+                self.show("%s   (sending in %g s - tap or B to cancel)" % (line, grace))
 
                 def go():
                     self.pending = None
@@ -342,6 +356,7 @@ class Service:
 
                 timer = threading.Timer(grace, go)
                 timer.daemon = True
+                self.pending_line = line
                 self.pending = timer
                 timer.start()
             else:
@@ -351,9 +366,9 @@ class Service:
                         self.do(("sleep", 0.12), ("keys", ("escape",)))
                 waits = cfg["open_chat"] and not cfg["send"]
                 if waits:
-                    self.waiting.put()
+                    self.waiting.put(line)
                 self.cf_voice.beep("done", cfg["volume"])
-                self.show(line + "   (press again to send)" if waits else line)
+                self.show(line + "   (press again to send, B to delete)" if waits else line)
             self.set_state("ready", "Heard in %.2f s" % took)
 
         self.voice.stop(type_text)

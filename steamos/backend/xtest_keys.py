@@ -1,6 +1,7 @@
 """Presses keys in the focused X window with XTEST (run as the player, not root).
 
     python3 xtest_keys.py enter|paste|escape [enter|paste|escape ...]
+    python3 xtest_keys.py erase:12 -> 12 Backspaces (3.13)
     python3 xtest_keys.py focus   -> prints the focused window's class and name (3.10)
 
 Uses the system's libX11 / libXtst through ctypes (no packages). Refuses when
@@ -11,7 +12,7 @@ import ctypes.util
 import sys
 import time
 
-KEYSYMS = {"enter": 0xFF0D, "escape": 0xFF1B, "control": 0xFFE3, "v": 0x0076}
+KEYSYMS = {"enter": 0xFF0D, "escape": 0xFF1B, "backspace": 0xFF08, "control": 0xFFE3, "v": 0x0076}
 
 
 class _ClassHint(ctypes.Structure):
@@ -96,6 +97,11 @@ def main(actions):
                 time.sleep(0.03)
                 key("v", False)
                 key("control", False)
+            elif act.startswith("erase:"):
+                for _ in range(int(act[6:])):
+                    key("backspace", True)
+                    key("backspace", False)
+                    time.sleep(0.002)
             else:
                 key(act, True)
                 time.sleep(0.03)
@@ -110,4 +116,4 @@ def main(actions):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["focus"]:
         sys.exit(focus_info())
-    sys.exit(main([a for a in sys.argv[1:] if a in ("enter", "paste", "escape")]))
+    sys.exit(main([a for a in sys.argv[1:] if a in ("enter", "paste", "escape") or a[:6] == "erase:" and a[6:].isdigit()]))

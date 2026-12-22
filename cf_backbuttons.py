@@ -37,6 +37,7 @@ class Pads(threading.Thread):
         self.send = send
         self.voice = None  # set by the window (cf_voice.Voice)
         self.pending_send = None  # a line waiting its grace period before Enter
+        self.pending_line = ""
         self.waiting = core.WaitingLine()  # a line left in chat: the next talk press sends it
         self.chat_keys_from = None  # (the waiting line whose Enter / Escape presses are being read)
         self.talking = None  # (guid, button, entry) of the talk button held
@@ -55,6 +56,8 @@ class Pads(threading.Thread):
         self.asleep = False        # (3.11 Open with WoW: no WoW running = buttons and keys do nothing)
         self.gyro_held = False     # (3.11: the gyro button held / toggled on)
         self.gyro_toggled = False
+        import cf_hush
+        self.hush = cf_hush.Hush(send)  # (3.13: mutes you in Discord while listening)
 
     def run(self):
         import pygame
@@ -70,6 +73,7 @@ class Pads(threading.Thread):
             self.out.put(("error", "Couldn't read controllers: %s" % err))
             return
         while not self.stopping:
+            self.follow_hush()
             with self.lock:
                 busy = self.mapper.busy()
             # (3.11: keys acting as modifiers on the virtual pad are looked at every 5 ms)
@@ -94,7 +98,16 @@ class Pads(threading.Thread):
                 self.out.put(("error", str(err)))
         with self.lock:
             self.mapper.release_all()
+        self.hush.close()
         pygame.quit()
+
+    def follow_hush(self):
+        try:
+            c = self.mapper.config
+            self.hush.follow(bool(c.get("talk_hush")) and not self.asleep, c.get("talk_hush_key"),
+                             self.voice is not None and self.voice.held)
+        except Exception as err:
+            self.out.put(("error", "Discord mute: %s" % err))
 
     def poll_keys(self):
         """Keyboard keys (and mouse side buttons) held now (Windows, read
@@ -298,8 +311,11 @@ class Pads(threading.Thread):
             if talk:
                 self.talk(config, down, talk.get("channel", "default"))
                 return
-            if down and dev["by_index"].get(button) in ("a", "b"):
-                self.waiting.clear()  # (sent or closed by hand)
+            pad = dev["by_index"].get(button) if down else None
+            if pad == "a":
+                self.waiting.clear()  # (sent by hand)
+            elif pad == "b" and not (dev.get("lt") or dev.get("rt")):
+                self.throw_away()
             # (3.11) a back button acting as LT / RT / LT + LB ... on the virtual controller
             if self.mirror is not None and self.mirror.on():
                 import cf_binds
@@ -315,6 +331,23 @@ class Pads(threading.Thread):
                 kind, label = core.classify(button, dev["by_index"])
                 self.out.put(("press", dev["name"], label, key))
 
+    def throw_away(self):
+        """(3.13, weakdayz: B left the line in chat, and the next one was added to it) B with a line in
+        chat, waiting or about to be sent: the line goes and chat closes. True = there was one."""
+        pending, self.pending_send = self.pending_send, None
+        line = self.pending_line if pending is not None else self.waiting.line if self.waiting.waiting() else None
+        if pending is not None:
+            pending.cancel()
+        self.waiting.clear()
+        if line is None:
+            return False
+        if wow_in_front():  # (never Backspaces in another window)
+            self.send("ERASE", core.erase_count(line))
+            time.sleep(0.05)
+            self.send("ESCAPE", None)
+        self.out.put(("overlay", "(cancelled)"))
+        return True
+
     def talk(self, config, down, channel="default"):
         """Hold: chat opens (Enter) and the mic listens. Let go: the words
         go in (with the button's channel, or the one said first), and are
@@ -323,15 +356,8 @@ class Pads(threading.Thread):
         open_chat = config.get("talk_open_chat", True)
         if down:
             # (a tap while a line waits to be sent: the line is thrown away)
-            pending = self.pending_send
-            if pending is not None:
-                self.pending_send = None
-                try:
-                    pending.cancel()
-                except Exception:
-                    pass
-                self.send("ESCAPE", None)
-                self.out.put(("overlay", "(cancelled)"))
+            if self.pending_send is not None:
+                self.throw_away()
                 self.cancel_until = time.time() + 1.0
                 return
             if config.get("talk_wow_only") and not wow_in_front():
@@ -383,7 +409,7 @@ class Pads(threading.Thread):
                 if grace and grace > 0:
                     # the words go in now; Enter after the grace, unless a tap cancels
                     self.send("TYPE", (line, False, False))
-                    self.out.put(("overlay", "%s   (sending in %g s - tap to cancel)" % (line, grace)))
+                    self.out.put(("overlay", "%s   (sending in %g s - tap or B to cancel)" % (line, grace)))
 
                     def go():
                         self.pending_send = None
@@ -396,15 +422,16 @@ class Pads(threading.Thread):
 
                     timer = threading.Timer(grace, go)
                     timer.daemon = True
+                    self.pending_line = line
                     self.pending_send = timer
                     timer.start()
                     return
                 self.send("TYPE", (line, config.get("talk_send", False), config.get("talk_close", False)))
                 waits = open_chat and not config.get("talk_send", False)
                 if waits:
-                    self.waiting.put()
+                    self.waiting.put(line)
                 cf_voice.beep("done", config.get("talk_volume", "normal"))
-                self.out.put(("overlay", line + "   (press again to send)" if waits else line))
+                self.out.put(("overlay", line + "   (press again to send, B to delete)" if waits else line))
             else:
                 if open_chat:
                     self.send("ESCAPE", None)
@@ -1133,6 +1160,82 @@ def main_window():
     volume_box.set(dict(core.VOLUMES)[config.get("talk_volume", "normal")])
     volume_box.bind("<<ComboboxSelected>>", volume_changed)
     volume_box.pack(side="right")
+    # (3.13, weakdayz in #cf-voice: open mic on Discord, friends heard every line)
+    import cf_hush
+    hush_var = tk.BooleanVar(value=config.get("talk_hush", False))
+
+    def hush_help():
+        key = config["talk_hush_key"]
+        sh_, inner, done = sync_sheet("Mute me in Discord", "You do this once. Discord then mutes you while CF Voice listens.")
+        card_ = group(inner, "In the Discord app")
+        for n, t in enumerate((
+                "Open User Settings > Keybinds and press Add a Keybind.",
+                "Set the action to Push to Mute.",
+                "Press Send the key below, then click the Record Keybind box in Discord. CF Voice presses %s for you "
+                "after 5 seconds." % key,
+                "Check that the box says %s, then leave Discord's settings: keybinds are off while that page is open." % key,
+                "Join a voice channel and hold your talk button. Your microphone in Discord shows muted until you let go."), 1):
+            f_ = tk.Frame(card_, bg=C["pan"])
+            f_.pack(fill="x", padx=14, pady=5)
+            label(f_, str(n), fg=C["gold"], font=("Segoe UI Semibold", 10)).pack(side="left", anchor="n", padx=(0, 10))
+            label(f_, t, wraplength=int(680 * S)).pack(side="left", anchor="w")
+        row_ = tk.Frame(inner, bg=C["bg"])
+        row_.pack(fill="x", padx=26, pady=(14, 0))
+        go = ttk.Button(row_, style="Accent.TButton", text="Send the key")
+        go.pack(side="left")
+
+        def count(left):
+            if not sh_.winfo_exists():
+                return
+            if left:
+                go.configure(text="Sending %s in %d..." % (key, left), state="disabled")
+                root.after(1000, count, left - 1)
+                return
+            pads.send(key, True)
+            root.after(200, pads.send, key, False)
+            go.configure(text="Sent. Send it again", state="normal")
+
+        go.configure(command=lambda: count(5))
+        done()
+
+    def hush_changed(*_):
+        on = bool(hush_var.get())
+        if on:
+            key = cf_hush.pick_key(config)
+            if key is None:
+                hush_var.set(False)
+                status_var.set("No spare key left for Discord: F13 to F24 are all used by your back buttons.")
+                return
+            fresh = key != config.get("talk_hush_key")
+            config["talk_hush_key"] = key
+        config["talk_hush"] = on
+        save()
+        hush_row()
+        if on and fresh:
+            hush_help()
+
+    cf_ui.toggle_row(b, C, art, "Mute me in Discord while I talk", hush_var, hush_changed,
+                     "For open mic: your friends don't hear what you say to CF Voice. Needs a Discord keybind, set up once")
+    hush_card = tk.Frame(b, bg=b["bg"])
+    hush_card._cf_rows = 1  # (a divider above it)
+    hush_line, right = cf_ui.row(hush_card, C, "Discord keybind", "Discord's Push to Mute has to listen to this key")
+    ttk.Button(right, style="Ghost.TButton", text="Set up", command=hush_help).pack(side="right")
+    hush_after = tk.Frame(b, bg=b["bg"], height=1)
+    hush_after.pack(fill="x")
+
+    def hush_row():  # (off = no row for its key)
+        if config.get("talk_hush"):
+            hush_line.title.configure(text="Discord keybind: %s" % config["talk_hush_key"])
+            hush_card.pack(fill="x", before=hush_after)
+        else:
+            hush_card.pack_forget()
+
+    if config.get("talk_hush"):
+        key_ = cf_hush.pick_key(config)
+        if key_ != config.get("talk_hush_key"):  # (none saved, or a paddle uses it now: set up again)
+            config["talk_hush"] = False
+            hush_var.set(False)
+    hush_row()
     toggles(b, [("Show the words on screen", overlay_var, "A strip with what it heard, over your game")])
     # (#cf-voice, cuirlayne: the strip sat on their button HUD)
     spot_card = tk.Frame(b, bg=b["bg"])
@@ -1184,10 +1287,10 @@ def main_window():
     pc = make_page("chat", "Chat", "\uE8BD")
     b = group(pc, "Sending")
     toggles(b, [("Open chat when I press", open_var, None),
-                ("Send when I let go", send_var, "Off: the line waits in chat. Press your talk button again to send it"),
+                ("Send when I let go", send_var, "Off: the line waits in chat. Press your talk button again to send it, or B to delete it"),
                 ("Close chat after sending", close_var, "Only if your chat stays open: otherwise it opens the game menu"),
                 ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing")])
-    _, right = cf_ui.row(b, C, "Wait before sending", "Time to say \"cancel\" before it's sent")
+    _, right = cf_ui.row(b, C, "Wait before sending", "Tap your talk button or press B in that time and the line is deleted")
     grace_box = ttk.Combobox(right, values=["0 s", "0.25 s", "0.5 s", "0.75 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"], state="readonly", width=7)
     grace_box.set("%g s" % config.get("talk_grace", 2))
     grace_box.pack(side="right")
@@ -2443,6 +2546,7 @@ def main_window():
         watch.stopping = True
         pads.stopping = True
         pads.join(timeout=1)
+        pads.hush.close()  # (again, in case the thread was busy: nobody stays muted)
         if "vpad_stop" in globals_box and config.get("virtual_pad"):
             globals_box["vpad_stop"]()
         if "gyro" in globals_box:
@@ -2560,7 +2664,10 @@ def raw_scan(argv):
 
 
 if __name__ == "__main__":
-    if "--rawscan" in sys.argv:
+    if "--release-key" in sys.argv:  # (3.13: cf_hush's guard, after a crash)
+        import cf_hush
+        cf_hush.release_key(sys.argv[sys.argv.index("--release-key") + 1])
+    elif "--rawscan" in sys.argv:
         raw_scan(sys.argv[sys.argv.index("--rawscan") + 1:])
     elif "--selftest" in sys.argv:
         i = sys.argv.index("--selftest")

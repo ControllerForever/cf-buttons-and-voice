@@ -256,6 +256,8 @@ def used_slots(config):
 def free_key(config, taken=()):
     import cf_backbuttons_core as core
     used = used_keys(config) | set(taken)
+    if config.get("talk_hush"):
+        used.add(config.get("talk_hush_key"))  # (3.13: Discord's Push to Mute listens to that one)
     for k in core.KEY_ORDER:
         if k not in used:
             return k

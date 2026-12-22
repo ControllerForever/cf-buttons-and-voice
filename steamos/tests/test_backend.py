@@ -371,6 +371,27 @@ class PressAgainToSend(unittest.TestCase):
         self.tap(s)
         self.assertEqual(s.starts, 2)
 
+    def test_b_deletes_the_line(self):
+        s = self.service(["hello", "again"])
+        s.on_held({"B"})  # (no line: B is only B)
+        s.on_held(set())
+        self.tap(s)
+        s.on_held({"R2", "B"})  # (a spell: the line stays)
+        s.on_held(set())
+        self.assertEqual(s.jobs, ["enter", "paste"])
+        self.tap(s, "B")
+        self.assertEqual(s.jobs, ["enter", "paste", "erase"])
+        self.tap(s)
+        self.assertEqual((s.starts, s.jobs[3:]), (2, ["enter", "paste"]))
+
+    def test_tap_deletes_before_sending(self):
+        s = self.service(["hello"])
+        s.cfg.update(send=True, grace=5)
+        self.tap(s)
+        self.tap(s)
+        self.assertEqual(s.jobs, ["enter", "paste", "erase"])
+        self.assertIsNone(s.pending)
+
 
 if __name__ == "__main__":
     unittest.main()

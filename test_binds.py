@@ -627,5 +627,174 @@ class PressAgainToSend(unittest.TestCase):
             self.assertFalse(p.waiting.waiting(), extra)
 
 
+class DeleteTheLine313(unittest.TestCase):
+    """3.13 (weakdayz): B with a line in chat did nothing, and the next line was added to it."""
+    PAD = {"guid": "g", "name": "pad", "by_index": {0: "b"}}
+
+    def pads(self, words, front=True, **settings):
+        import cf_backbuttons as app
+        p, c, _ = PressAgainToSend.pads(self, words, **settings)
+        sent, old = [], app.wow_in_front
+        p.send = lambda key, arg: sent.append((key, arg) if key == "ERASE" else key)
+        app.wow_in_front = lambda: front
+        self.addCleanup(setattr, app, "wow_in_front", old)
+        return p, c, sent
+
+    tap = PressAgainToSend.tap
+
+    def test_b(self):
+        p, c, sent = self.pads(["hello", "again"])
+        p.press(self.PAD, 0, True)
+        self.assertEqual(sent, [])  # (no line: B is only B)
+        self.tap(p, c)
+        p.press(dict(self.PAD, rt=True), 0, True)  # (RT + B is a spell: the line stays)
+        self.assertEqual(sent, ["ENTER", "TYPE"])
+        p.press(self.PAD, 0, True)
+        # emptied first, then ONE Escape: a second would open the game menu in the classic chat style
+        self.assertEqual(sent[2:], [("ERASE", 9), "ESCAPE"])
+        p.press(self.PAD, 0, True)
+        self.tap(p, c)
+        self.assertEqual(sent[4:], ["ENTER", "TYPE"], "the next line starts fresh")
+
+    def test_before_sending(self):
+        for b in (True, False):
+            p, c, sent = self.pads(["hello"], talk_send=True, talk_grace=5)
+            self.tap(p, c)
+            if b:
+                p.press(self.PAD, 0, True)
+            else:
+                self.tap(p, c)
+            self.assertEqual(sent, ["ENTER", "TYPE", ("ERASE", 9), "ESCAPE"])
+            self.assertIsNone(p.pending_send)
+
+    def test_other_window(self):
+        p, c, sent = self.pads(["hello"], front=False)
+        self.tap(p, c)
+        p.press(self.PAD, 0, True)
+        self.assertEqual(sent, ["ENTER", "TYPE"], "nothing deleted in another window")
+        self.assertFalse(p.waiting.waiting())
+
+    def test_said_at_the_end(self):
+        import cf_backbuttons_core as core
+        for t in ("Hello everyone, cancel.", "Hello everyone. Cancel", "pull now... never mind!", "Cancel."):
+            self.assertIsNone(core.route_text(t), t)
+        for t in ("Let's cancel.", "Do not cancel the raid", "cancel, wait for me", "Hello, everyone"):
+            self.assertIsNotNone(core.route_text(t), t)
+        self.assertIsNone(core.route_text("Hallo zusammen, abbrechen.", lang="de"))
+        self.assertIsNotNone(core.route_text("Wir sollten abbrechen.", lang="de"))
+
+
+class MuteInDiscord313(unittest.TestCase):
+    """3.13 (weakdayz): Discord's Push to Mute key is down exactly while the microphone listens."""
+    VICTIM = r"""
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import cf_hush, cf_backbuttons_core as core
+h = cf_hush.Hush(core.windows_sender())
+h.follow(True, "F24", False)
+h.follow(True, "F24", True)
+print("held", flush=True)
+time.sleep(60)
+"""
+
+    def make(self):
+        import cf_hush
+        sent, guards, now = [], [], [0.0]
+
+        class Guard:
+            gone = False
+
+            def stand_down(self):
+                self.gone = True
+
+        def guard(key):
+            guards.append(Guard())
+            return guards[-1]
+        return cf_hush.Hush(lambda k, d: sent.append((k, d)), guard, lambda: now[0]), sent, guards, now
+
+    def test_holds_while_listening(self):
+        h, sent, guards, now = self.make()
+        h.follow(False, "F20", True)
+        self.assertEqual((sent, guards), ([], []))  # (off: nothing at all)
+        h.follow(True, "F20", False)
+        self.assertEqual((sent, len(guards)), ([], 1))  # (the guard waits before any key goes down)
+        for _ in range(3):
+            h.follow(True, "F20", True)
+        self.assertEqual(sent, [("F20", True)])
+        h.follow(True, "F20", False)
+        self.assertEqual(len(sent), 1)  # (the last word is still in the air)
+        now[0] = 0.1
+        h.follow(True, "F20", True)  # (talks again at once: stays down)
+        now[0] = 0.3
+        h.follow(True, "F20", False)
+        now[0] = 0.5
+        h.follow(True, "F20", False)
+        self.assertEqual(len(sent), 1)
+        now[0] = 0.6
+        h.follow(True, "F20", False)
+        self.assertEqual(sent, [("F20", True), ("F20", False)])
+        self.assertEqual(len(guards), 1)
+
+    def test_never_left_down(self):
+        for end in (lambda h: h.follow(False, "F20", True), lambda h: h.close()):
+            h, sent, guards, _ = self.make()
+            h.follow(True, "F20", True)
+            end(h)
+            self.assertEqual(sent, [("F20", True), ("F20", False)])
+            self.assertTrue(guards[0].gone)
+        h, sent, guards, _ = self.make()
+        h.follow(True, "F20", True)
+        h.follow(True, "F21", True)  # (another key picked meanwhile)
+        self.assertEqual(sent, [("F20", True), ("F20", False), ("F21", True)])
+
+    def test_the_key(self):
+        import json, os, tempfile
+        import cf_backbuttons_core as core
+        import cf_hush
+        self.assertEqual(cf_hush.pick_key({"buttons": [], "talks": []}), "F20")
+        c = {"buttons": [{"guid": "x", "button": 1, "key": "F20", "long_key": "F19"}],
+             "talks": [{"guid": core.KEYBOARD, "button": 0x84}]}  # (F21 talks)
+        self.assertEqual(cf_hush.pick_key(c), "F18")
+        self.assertEqual(cf_hush.pick_key(dict(c, talk_hush_key="F13")), "F13")  # (what Discord knows stays)
+        self.assertEqual(cf_hush.pick_key(dict(c, talk_hush_key="F19")), "F18")
+        full = {"buttons": [{"guid": "x", "button": i, "key": k} for i, k in enumerate(core.KEY_ORDER)], "talks": []}
+        self.assertIsNone(cf_hush.pick_key(full))
+        # a new back button never takes Discord's key
+        self.assertEqual(cf_binds.free_key({"buttons": [], "talk_hush": True, "talk_hush_key": "F13"}), "F14")
+        self.assertEqual(cf_binds.free_key({"buttons": [], "talk_hush": False, "talk_hush_key": "F13"}), "F13")
+
+        def saved_as(data):
+            with tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "c.json"), "w") as f:
+                    json.dump(data, f)
+                return core.load_config(os.path.join(d, "c.json"))
+        saved = saved_as({"talk_hush": True, "talk_hush_key": "F20"})
+        self.assertEqual((saved["talk_hush"], saved["talk_hush_key"]), (True, "F20"))
+        self.assertEqual(saved_as({"talk_hush_key": "Q"})["talk_hush_key"], None)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_killed_while_talking(self):
+        import ctypes, os, subprocess, tempfile, time
+        import cf_backbuttons_core as core
+        down = lambda: bool(ctypes.windll.user32.GetAsyncKeyState(0x87) & 0x8000)
+        with tempfile.TemporaryDirectory() as d:
+            v = os.path.join(d, "victim.py")
+            open(v, "w").write(self.VICTIM)
+            p = subprocess.Popen([sys.executable, v, os.path.dirname(os.path.abspath(__file__))], stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(p.stdout.readline().strip(), "held")
+                self.assertTrue(down())
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+                end = time.time() + 15
+                while down() and time.time() < end:
+                    time.sleep(0.05)
+                self.assertFalse(down(), "still muted in Discord")
+            finally:
+                p.kill()
+                p.wait()
+                p.stdout.close()
+                core.windows_sender()("F24", False)
+
+
 if __name__ == "__main__":
     unittest.main()
