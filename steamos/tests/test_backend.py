@@ -1,6 +1,7 @@
 """Backend tests that run anywhere (no Deck): python3 tests/test_backend.py"""
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -333,7 +334,7 @@ class PressAgainToSend(unittest.TestCase):
         s.cfg = dict(svc.DEFAULTS, enabled=True, buttons=[{"combo": ["L4"]}], volume="off", wow_only=False)
         s.capture = s.talking = s.pending = None
         s.cf_voice = mock.Mock()
-        s.cancel_until, s.waiting = 0, svc.core.WaitingLine()
+        s.cancel_until, s.waiting, s.tap_or_hold = 0, svc.core.WaitingLine(), svc.core.TapOrHold()
         s.combos = [d.Combo(["L4"])]
         s.jobs, s.starts = [], 0
 
@@ -383,6 +384,18 @@ class PressAgainToSend(unittest.TestCase):
         self.assertEqual(s.jobs, ["enter", "paste", "erase"])
         self.tap(s)
         self.assertEqual((s.starts, s.jobs[3:]), (2, ["enter", "paste"]))
+
+    def test_hold_deletes_the_line(self):
+        s = self.service(["hello", "again"])
+        s.tap_or_hold.HOLD = 0.05
+        self.tap(s)
+        s.on_held({"L4"})
+        time.sleep(0.3)
+        self.assertEqual(s.jobs, ["enter", "paste", "erase"], "gone while still held")
+        s.on_held(set())
+        self.assertEqual((s.jobs[3:], s.starts), ([], 1))
+        self.tap(s)
+        self.assertEqual((s.jobs[3:], s.starts), (["enter", "paste"], 2))
 
     def test_tap_deletes_before_sending(self):
         s = self.service(["hello"])

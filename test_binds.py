@@ -1,5 +1,6 @@
 """3.11: back buttons with tap / long / double press, chords and toggle (cf_binds)."""
 import sys
+import time
 import unittest
 
 import cf_binds
@@ -655,6 +656,27 @@ class DeleteTheLine313(unittest.TestCase):
         p.press(self.PAD, 0, True)
         self.tap(p, c)
         self.assertEqual(sent[4:], ["ENTER", "TYPE"], "the next line starts fresh")
+
+    def test_hold(self):
+        p, c, sent = self.pads(["hello", "again"])
+        p.tap_or_hold.HOLD = 0.05
+        self.tap(p, c)
+        p.talk(c, True)
+        self.assertEqual(sent, ["ENTER", "TYPE"], "nothing until it's a tap or a hold")
+        time.sleep(0.4)
+        self.assertEqual(sent[2:], [("ERASE", 9), "ESCAPE"], "gone while still held")
+        p.talk(c, False)
+        self.assertEqual((len(sent), p.voice.starts), (4, 1), "letting go does nothing more")
+        self.tap(p, c)  # (and the next press talks again)
+        self.assertEqual((sent[4:], p.voice.starts), (["ENTER", "TYPE"], 2))
+
+    def test_b_while_pressing(self):
+        p, c, sent = self.pads(["hello"])
+        self.tap(p, c)
+        p.talk(c, True)
+        p.press(self.PAD, 0, True)
+        p.talk(c, False)
+        self.assertEqual(sent[2:], [("ERASE", 9), "ESCAPE"], "no Enter that opens chat again")
 
     def test_before_sending(self):
         for b in (True, False):

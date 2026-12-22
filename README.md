@@ -32,6 +32,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 - **Whisper target** - your target if it's a player, else the last person who whispered you (Controller Forever's `/cfw`).
 - Or Say, Party, Raid, Guild, Instance, Yell, Reply, General, or the chat's own channel.
 - You can also say the channel first: "party ready", "raid pull in ten", "whisper on my way". Say "cancel" to throw a line away, also at the end of it ("hello everyone, cancel"), or press B while the line is in chat: it's deleted and chat closes.
+- With **Send when I let go** off, the line waits in chat: tap your talk button to send it, hold it for half a second to delete it.
 - **Open mic on Discord?** Turn on Voice > Listening > Mute me in Discord while I talk, and follow the short setup (Windows).
 
 **Switches**

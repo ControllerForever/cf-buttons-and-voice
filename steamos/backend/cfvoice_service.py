@@ -71,7 +71,8 @@ class Service:
         self.capture = None      # (index or None for a new one, best set) while learning a button
         self.pending = None      # a line waiting its "Wait before sending"
         self.cancel_until = 0
-        self.waiting = core.WaitingLine()  # a line left in chat: the next talk press sends it
+        self.waiting = core.WaitingLine()  # a line left in chat: a tap sends it, a hold deletes it
+        self.tap_or_hold = core.TapOrHold()
         self.announce = None     # a language just picked: greet it once it's ready
         self.typer = queue.Queue()
         self.update = None       # {"latest": "3.11"} when GitHub has a newer version
@@ -290,13 +291,9 @@ class Service:
                 self.talking = (index, channel, False)
                 self.show("(Not typed: WoW isn't in front. To allow other windows, turn off Only type into WoW)")
                 return
-        if self.waiting.take():
-            # (the line left in chat: this press only sends it - no microphone, no Escape)
-            self.do(("keys", ("enter",)))
-            if cfg["close"]:
-                self.do(("sleep", 0.12), ("keys", ("escape",)))
-            self.cf_voice.beep("done", cfg["volume"])
-            self.show("(sent)")
+        if self.waiting.waiting():
+            # (the line left in chat: a tap sends it, a hold deletes it - no microphone)
+            self.tap_or_hold.down(self.throw_away)
             self.talking = (index, channel, False)
             return
         started = self.voice.start(cfg["mic"] or None)
@@ -312,6 +309,12 @@ class Service:
     def release(self):
         index, channel, started = self.talking
         self.talking = None
+        if self.tap_or_hold.up() and self.waiting.take():
+            self.do(("keys", ("enter",)))
+            if self.cfg["close"]:
+                self.do(("sleep", 0.12), ("keys", ("escape",)))
+            self.cf_voice.beep("done", self.cfg["volume"])
+            self.show("(sent)")
         if not started or time.time() < self.cancel_until:
             return
         cfg = dict(self.cfg)
@@ -368,7 +371,7 @@ class Service:
                 if waits:
                     self.waiting.put(line)
                 self.cf_voice.beep("done", cfg["volume"])
-                self.show(line + "   (press again to send, B to delete)" if waits else line)
+                self.show(line + "   (tap to send, hold to delete)" if waits else line)
             self.set_state("ready", "Heard in %.2f s" % took)
 
         self.voice.stop(type_text)

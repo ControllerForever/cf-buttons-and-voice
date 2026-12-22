@@ -38,6 +38,7 @@ class Pads(threading.Thread):
         self.voice = None  # set by the window (cf_voice.Voice)
         self.pending_send = None  # a line waiting its grace period before Enter
         self.pending_line = ""
+        self.tap_or_hold = core.TapOrHold()
         self.waiting = core.WaitingLine()  # a line left in chat: the next talk press sends it
         self.chat_keys_from = None  # (the waiting line whose Enter / Escape presses are being read)
         self.talking = None  # (guid, button, entry) of the talk button held
@@ -367,15 +368,9 @@ class Pads(threading.Thread):
                 self.blocked_press = True
                 return
             self.blocked_press = False
-            if self.waiting.take():
-                # (the line left in chat: this press only sends it - no microphone, no Escape)
-                core.note("talk button down: sending the line waiting in chat")
-                self.send("ENTER", None)
-                if config.get("talk_close", False):
-                    time.sleep(0.12)
-                    self.send("ESCAPE", None)
-                cf_voice.beep("done", config.get("talk_volume", "normal"))
-                self.out.put(("overlay", "(sent)"))
+            if self.waiting.waiting():
+                # (the line left in chat: a tap sends it, a hold deletes it - no microphone)
+                self.tap_or_hold.down(self.throw_away)
                 self.blocked_press = True
                 return
             started = self.voice.start(config.get("talk_mic"))
@@ -390,6 +385,14 @@ class Pads(threading.Thread):
 
         if time.time() < getattr(self, "cancel_until", 0):
             return  # (the release of the cancelling tap)
+        if self.tap_or_hold.up() and self.waiting.take():
+            core.note("talk button tapped: sending the line waiting in chat")
+            self.send("ENTER", None)
+            if config.get("talk_close", False):
+                time.sleep(0.12)
+                self.send("ESCAPE", None)
+            cf_voice.beep("done", config.get("talk_volume", "normal"))
+            self.out.put(("overlay", "(sent)"))
         if getattr(self, "blocked_press", False):
             self.blocked_press = False
             return
@@ -431,7 +434,7 @@ class Pads(threading.Thread):
                 if waits:
                     self.waiting.put(line)
                 cf_voice.beep("done", config.get("talk_volume", "normal"))
-                self.out.put(("overlay", line + "   (press again to send, B to delete)" if waits else line))
+                self.out.put(("overlay", line + "   (tap to send, hold to delete)" if waits else line))
             else:
                 if open_chat:
                     self.send("ESCAPE", None)
@@ -1287,7 +1290,7 @@ def main_window():
     pc = make_page("chat", "Chat", "\uE8BD")
     b = group(pc, "Sending")
     toggles(b, [("Open chat when I press", open_var, None),
-                ("Send when I let go", send_var, "Off: the line waits in chat. Press your talk button again to send it, or B to delete it"),
+                ("Send when I let go", send_var, "Off: the line waits in chat. Tap your talk button to send it, hold it (or press B) to delete it"),
                 ("Close chat after sending", close_var, "Only if your chat stays open: otherwise it opens the game menu"),
                 ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing")])
     _, right = cf_ui.row(b, C, "Wait before sending", "Tap your talk button or press B in that time and the line is deleted")

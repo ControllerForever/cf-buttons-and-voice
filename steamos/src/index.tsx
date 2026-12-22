@@ -277,7 +277,7 @@ function Content() {
         <PanelSectionRow>
           <ToggleField
             label="Send it when I let go"
-            description="Off: the line waits in chat. Press your talk button again to send it."
+            description="Off: the line waits in chat. Tap your talk button to send it, hold it (or press B) to delete it."
             checked={!!cfg.send}
             onChange={(v) => change("send", v)}
           />

@@ -11,6 +11,7 @@ no macros, no repeats, no timing.
 import json
 import os
 import re
+import threading
 import time
 
 # key name -> (virtual-key code, scan code) for SendInput
@@ -215,6 +216,36 @@ class WaitingLine:
         was = self.waiting()
         self.at = None
         return was
+
+
+class TapOrHold:
+    """(3.13, weakdayz) The talk button with a line waiting in chat: a tap sends it, a hold deletes it.
+    on_hold() runs as soon as it's a hold; up() is True when it was only a tap."""
+    HOLD = 0.5  # seconds
+
+    def __init__(self):
+        self.lock, self.timer = threading.Lock(), None
+
+    def down(self, on_hold):
+        def fire():
+            with self.lock:
+                if self.timer is not timer:
+                    return  # (let go just now: a tap)
+                self.timer = None
+            on_hold()
+        timer = threading.Timer(self.HOLD, fire)
+        timer.daemon = True
+        with self.lock:
+            self.timer = timer
+        timer.start()
+
+    def up(self):
+        with self.lock:
+            timer, self.timer = self.timer, None
+        if timer is None:
+            return False
+        timer.cancel()
+        return True
 
 
 def erase_count(line):
