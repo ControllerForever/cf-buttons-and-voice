@@ -1170,18 +1170,28 @@ def main_window():
     def hush_help():
         key = config["talk_hush_key"]
         sh_, inner, done = sync_sheet("Mute me in Discord", "You do this once. Discord then mutes you while CF Voice listens.")
-        card_ = group(inner, "In the Discord app")
-        for n, t in enumerate((
-                "Open User Settings > Keybinds and press Add a Keybind.",
-                "Set the action to Push to Mute.",
-                "Press Send the key below, then click the Record Keybind box in Discord. CF Voice presses %s for you "
-                "after 5 seconds." % key,
-                "Check that the box says %s, then leave Discord's settings: keybinds are off while that page is open." % key,
-                "Join a voice channel and hold your talk button. Your microphone in Discord shows muted until you let go."), 1):
-            f_ = tk.Frame(card_, bg=C["pan"])
-            f_.pack(fill="x", padx=14, pady=5)
-            label(f_, str(n), fg=C["gold"], font=("Segoe UI Semibold", 10)).pack(side="left", anchor="n", padx=(0, 10))
-            label(f_, t, wraplength=int(680 * S)).pack(side="left", anchor="w")
+        # (Discord has no names for F13 - F24: it shows UNK and the key's number)
+        shown = "UNK%d" % core.KEYS[key][0]
+        n = 0
+        for title, steps in (
+            ("Add the keybind", (
+                "In the Discord app, open User Settings > System > Custom Keybinds and press + Add a Keybind.",
+                "Set Keybind Action to Push to Mute.")),
+            ("Give it the key", (
+                "Press Send the key at the bottom of this page. You have 5 seconds.",
+                "In Discord, press Record Keybind on the Push to Mute row, then don't touch anything.",
+                "The box shows %s. That's Discord's name for %s, the key CF Voice uses." % (shown, key),
+                "Close Discord's settings: keybinds are off while they're open.")),
+            ("Check it", (
+                "Join a voice channel and hold your talk button. Discord shows you muted until you let go.",
+                "Not muted? In Discord's Voice & Video settings, the input mode has to be Voice Activity."))):
+            card_ = group(inner, title)
+            for t in steps:
+                n += 1
+                f_ = tk.Frame(card_, bg=C["pan"])
+                f_.pack(fill="x", padx=14, pady=5)
+                label(f_, str(n), fg=C["gold"], font=("Segoe UI Semibold", 10)).pack(side="left", anchor="n", padx=(0, 10))
+                label(f_, t, wraplength=int(680 * S)).pack(side="left", anchor="w")
         row_ = tk.Frame(inner, bg=C["bg"])
         row_.pack(fill="x", padx=26, pady=(14, 0))
         go = ttk.Button(row_, style="Accent.TButton", text="Send the key")
