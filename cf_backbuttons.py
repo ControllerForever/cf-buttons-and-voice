@@ -1170,8 +1170,6 @@ def main_window():
     def hush_help():
         key = config["talk_hush_key"]
         sh_, inner, done = sync_sheet("Mute me in Discord", "You do this once. Discord then mutes you while CF Voice listens.")
-        # (Discord has no names for F13 - F24: it shows UNK and the key's number)
-        shown = "UNK%d" % core.KEYS[key][0]
         n = 0
         for title, steps in (
             ("Add the keybind", (
@@ -1180,7 +1178,7 @@ def main_window():
             ("Give it the key", (
                 "Press Send the key at the bottom of this page. You have 5 seconds.",
                 "In Discord, press Record Keybind on the Push to Mute row, then don't touch anything.",
-                "The box shows %s. That's Discord's name for %s, the key CF Voice uses." % (shown, key),
+                "The box shows %s, the key CF Voice presses for you." % key,
                 "Close Discord's settings: keybinds are off while they're open.")),
             ("Check it", (
                 "Join a voice channel and hold your talk button. Discord shows you muted until you let go.",
