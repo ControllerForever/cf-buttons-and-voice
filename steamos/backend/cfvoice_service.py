@@ -398,9 +398,19 @@ class Service:
             self.show("(%s: WoW isn't in front)" % name)
             self.set_state("ready", "WoW isn't in front: nothing pressed")
             return
+        accounts = cf_commands.deck_accounts(HOME)
+        line = cf_commands.addon_line(what, accounts)
+        if line:  # (Controller Forever's own window: its command, sent at once)
+            self.do(("sleep", 0.1), ("paste", line), ("keys", ("enter",)))
+            if cfg["close"]:
+                self.do(("sleep", 0.12), ("keys", ("escape",)))
+            self.cf_voice.beep("done", cfg["volume"])
+            self.show("(%s)" % name)
+            self.set_state("ready", name)
+            return
         if cfg["open_chat"]:
             self.do(("keys", ("escape",)), ("sleep", 0.3))
-        key = cf_commands.key_for(what, cf_commands.saved_keys(cf_commands.deck_accounts(HOME)))
+        key = cf_commands.key_for(what, cf_commands.saved_keys(accounts))
         if key is None:
             self.show("(%s has no key in WoW. Set one in WoW's Options > Keybindings)" % name)
             self.set_state("ready", "%s has no key in WoW" % name)

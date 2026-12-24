@@ -720,17 +720,21 @@ class VoiceCommands314(unittest.TestCase):
         for said, line in (("Invite.", "/invite"), ("trade", "/trade"), ("Ready check!", "/readycheck"), ("Ready-check", "/readycheck"),
                            ("Roll.", "/roll"), ("roll 50", "/roll 50"), ("Roll a hundred.", "/roll 100"), ("Follow", "/follow target"),
                            ("Mark skull.", "/tm 8"), ("Emote greet", "/greet"), ("Emote wave.", "/wave"), ("emote thank you", "/thank"),
-                           ("Emote high five", "/highfive"), ("Emote Greed.", "/greet"), ("Emo dance.", "/dance"), ("Dual", "/duel target"), ("Emote looks around.", "/e looks around")):
+                           ("Emote high five", "/highfive"), ("Emote Greed.", "/greet"), ("Emo dance.", "/dance"), ("Dual", "/duel target"), ("Wave.", "/wave"), ("Neil.", "/kneel"), ("Blush Blush Blush Blush", "/blush"), ("Dance!", "/dance"), ("High five", "/highfive"), ("sit down", "/sit"),
+                           ("Emote looks around.", "/e looks around")):
             self.assertEqual(self.f(said), ("line", line), said)
 
     def test_windows(self):
         for said, what in (("Bags.", "OPENALLBAGS"), ("Open bags", "OPENALLBAGS"), ("open my bags", "OPENALLBAGS"), ("Close the map.", "TOGGLEWORLDMAP"),
-                           ("Quest log", "TOGGLEQUESTLOG"), ("Guild", "TOGGLEGUILDTAB")):
+                           ("Quest log", "TOGGLEQUESTLOG"), ("Spellbook.", "CFSPELLBOOK"), ("Open my spell book", "CFSPELLBOOK"),
+                           ("Blizzard spellbook", "TOGGLESPELLBOOK"), ("Close all.", "TOGGLEGAMEMENU"), ("Close everything", "TOGGLEGAMEMENU"),
+                           ("Guild", "TOGGLEGUILDTAB")):
             self.assertEqual(self.f(said)[:2], ("window", what), said)
 
     def test_only_by_itself(self):
         for said in ("Can you invite me?", "Say invite", "party invite", "my bags are full", "where is the map", "emote", "", "I'll trade you",
-                     "follow me", "guild is great", "party ready check"):
+                     "follow me", "guild is great", "party ready check", "close", "close one", "all", "no", "yes", "ready", "thanks", "thank you", "drink", "wait",
+                     "hello", "sorry", "help", "moon", "wave at him", "come", "oom", "bye", "congrats"):
             self.assertIsNone(self.f(said), said)
 
     def test_own(self):
@@ -752,6 +756,23 @@ class VoiceCommands314(unittest.TestCase):
         self.assertEqual(c.key_for(c.MAP, changed), ([], "B"))
         self.assertIsNone(c.key_for(c.TALENTS, changed))
         self.assertIsNone(c.key_for(c.HERO, changed))  # (a mouse button: not one we press)
+
+    def test_cf_spellbook(self):
+        import tempfile
+        import cf_commands as c
+        self.assertEqual(c.key_for(c.CLOSE), ([], "ESCAPE"))
+        self.assertEqual(c.key_for(c.CF_SPELLS), ([], "P"))  # (no addon: the game's own)
+        with tempfile.TemporaryDirectory() as d:
+            acc = os.path.join(d, "WTF", "Account")
+            os.makedirs(acc)
+            self.assertIsNone(c.addon_line(c.CF_SPELLS, acc))
+            os.makedirs(os.path.join(d, "Interface", "AddOns", "ControllerForever"))
+            self.assertEqual(c.addon_line(c.CF_SPELLS, acc), "/cr spellbook")
+            self.assertIsNone(c.addon_line(c.SPELLS, acc))
+            with mock.patch("cf_backbuttons.wow_accounts", lambda config: acc):
+                self.assertEqual(self.talk("Spellbook.")[0], [("ENTER", None), ("TYPE", ("/cr spellbook", True, False))])
+                self.assertEqual(self.talk("Close all.")[0][-2:], [("ESCAPE", None), ("PRESS", ([], "B"))])
+        self.assertIsNone(c.addon_line(c.CF_SPELLS, None))
 
     def test_saved_keys(self):
         import tempfile

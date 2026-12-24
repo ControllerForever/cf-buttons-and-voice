@@ -355,6 +355,14 @@ class Pads(threading.Thread):
         if not wow_in_front():  # (never a loose key in another program)
             self.out.put(("overlay", "(%s: WoW isn't in front)" % name))
             return
+        import cf_commands
+        line = cf_commands.addon_line(what, wow_accounts(config))
+        if line:  # (Controller Forever's own window: its command, sent at once)
+            core.note("voice command %s: %s" % (name, line))
+            self.send("TYPE", (line, True, config.get("talk_close", False)))
+            cf_voice.beep("done", config.get("talk_volume", "normal"))
+            self.out.put(("overlay", "(%s)" % name))
+            return
         if chat_open:
             self.send("ESCAPE", None)
             time.sleep(0.3)
@@ -517,14 +525,19 @@ def wow_in_front():
 _ACCOUNTS = {}
 
 
-def window_key(config, what):
-    """(3.14) The key WoW has for a window, from its own settings (read again each time: it's a small file)."""
-    import cf_commands
+def wow_accounts(config):
+    """(3.14) WoW Forever's WTF/Account folder."""
     import cf_sync
     wow = config.get("sync_wow") or ""
     if not _ACCOUNTS.get(wow):  # (looking for WoW takes a moment: once)
         _ACCOUNTS[wow] = cf_sync.accounts_dir(wow or cf_sync.find_wow())
-    return cf_commands.key_for(what, cf_commands.saved_keys(_ACCOUNTS[wow]))
+    return _ACCOUNTS[wow]
+
+
+def window_key(config, what):
+    """(3.14) The key WoW has for a window, from its own settings (read again each time: it's a small file)."""
+    import cf_commands
+    return cf_commands.key_for(what, cf_commands.saved_keys(wow_accounts(config)))
 
 
 def front_title():

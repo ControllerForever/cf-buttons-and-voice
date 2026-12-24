@@ -434,6 +434,13 @@ class VoiceCommands314(unittest.TestCase):
     def test_line_and_window(self):
         self.assertIn(("paste", "/invite"), self.worker("Invite."))
         self.assertEqual(self.worker("Bags.")[-1], ("press", (["SHIFT"], "B")))
+        self.assertEqual(self.worker("Close all.")[-1], ("press", ([], "ESCAPE")))
+        import cf_commands
+        old, cf_commands.addon_line = cf_commands.addon_line, lambda what, acc: "/cr spellbook" if what == cf_commands.CF_SPELLS else None
+        try:
+            self.assertEqual(self.worker("Spellbook.")[-2:], [("paste", "/cr spellbook"), ("keys", ("enter",))])
+        finally:
+            cf_commands.addon_line = old
         self.assertIn(("paste", "/cfchat Bags."), self.worker("Bags.", commands=False))
         self.assertIn(("paste", "/cast Pinto"), self.worker("Mount up", own_commands=["mount up = /cast Pinto"]))
 
