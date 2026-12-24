@@ -871,11 +871,11 @@ class ChatAlwaysCloses315(unittest.TestCase):
         for n, name in enumerate(("Star", "circle", "Diamond.", "triangle", "Moon!", "square", "Cross", "Skull."), 1):
             self.assertEqual(c.find(name), ("line", "/tm %d" % n), name)
         self.assertEqual(c.find("X."), ("line", "/tm 7"))
-        for said, n in (("Skull. Skull. Skull.", 8), ("Moon Moon", 5), ("Sko", 8), ("Starry.", 1)):  # (heard by the engines)
+        for said, n in (("Skull. Skull. Skull.", 8), ("Moon Moon", 5), ("Sko", 8), ("Starry.", 1), ("Sculpt.", 8), ("Scalp.", 8), ("Dry angle.", 3), ("Mark man", 5), ("Mark axe.", 7)):  # (heard by the engines)
             self.assertEqual(c.find(said), ("line", "/tm %d" % n), said)
         self.assertEqual(c.find("go go", [("go go", "/cast Dash")]), ("line", "/cast Dash"))
         self.assertIsNone(c.find("no no"))
-        for said in ("party skull", "say moon", "kill skull first", "skull is next", "goal", "school", "full moon"):
+        for said in ("party skull", "say moon", "kill skull first", "skull is next", "goal", "school", "full moon", "Man.", "Start", "axe", "score", "scalp him"):
             self.assertIsNone(c.find(said), said)
         for said in ("mark my words", "question mark", "Mark", "Mark is here", "nice goal"):
             self.assertIsNone(c.find(said), said)

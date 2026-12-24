@@ -29,11 +29,16 @@ MARKS = {"star": 1, "circle": 2, "diamond": 3, "triangle": 4, "moon": 5, "square
 for _name, _n in MARKS.items():
     LINES["mark " + _name] = "/tm %d" % _n
 # (3.15, weakdayz: "mark skull" came back as mark of skull, mark's skull, mark's goal, skull mark)
-MARK_HEARD = {"goal": "skull", "skulls": "skull", "scull": "skull", "skol": "skull", "sko": "skull", "starry": "star", "school": "skull", "stars": "star",
-              "circles": "circle", "diamonds": "diamond", "triangles": "triangle", "squares": "square", "ex": "x"}
-# (3.15.1, Diail: just "skull") Not "goal" or "school" though: alone those are chat
-for _name in list(MARKS) + ["skulls", "scull", "skol", "sko", "stars", "starry", "circles", "diamonds", "triangles", "squares"]:
-    LINES[_name] = "/tm %d" % MARKS[MARK_HEARD.get(_name, _name)]
+# (3.15.1, Diail: "skull" by itself. The engines' mishearings, from his heard.log and from rough test clips)
+MARK_ALONE = {"skulls": "skull", "scull": "skull", "skol": "skull", "sko": "skull", "sculpt": "skull", "sculp": "skull",
+              "scalp": "skull", "skoal": "skull", "skoll": "skull", "skulk": "skull", "stars": "star", "starry": "star",
+              "starf": "star", "circles": "circle", "diamonds": "diamond", "triangles": "triangle", "dry angle": "triangle",
+              "try angle": "triangle", "squares": "square", "squared": "square", "moons": "moon"}
+# (these are also real chat, so only after "mark")
+MARK_HEARD = dict(MARK_ALONE, goal="skull", school="skull", score="skull", man="moon", men="moon", start="star",
+                  scarf="star", axe="x", ex="x")
+for _name in list(MARKS) + list(MARK_ALONE):
+    LINES[_name] = "/tm %d" % MARKS[MARK_ALONE.get(_name, _name)]
 LINES["clear mark"] = LINES["remove mark"] = "/tm 0"
 
 # ---- emotes: "emote wave" -> /wave ----
