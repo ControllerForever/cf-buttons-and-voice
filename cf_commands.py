@@ -19,7 +19,8 @@ LINES = {
     "trade": "/trade", "open trade": "/trade", "trade target": "/trade",
     "inspect": "/inspect", "inspect target": "/inspect",
     "follow": "/follow target", "follow target": "/follow target",
-    "duel": "/duel target", "duel target": "/duel target",
+    "duel": "/duel target", "dual": "/duel target",  # (what some engines hear)
+    "duel target": "/duel target",
     "ready check": "/readycheck", "roll": "/roll", "roll dice": "/roll",
     "dismount": "/dismount", "go afk": "/afk", "go away": "/afk", "do not disturb": "/dnd",
     "time played": "/played", "reload ui": "/reload", "reload interface": "/reload",
@@ -43,6 +44,7 @@ stare surprised surrender talk talkex talkq tap taunt tease thank thirsty threat
 victory violin wait wave welcome whine whistle wink work yawn yes""".split())
 # how they are said -> the game's word
 SAID_EMOTES = {
+    "greed": "greet",  # (what every engine hears)
     "thanks": "thank", "thank you": "thank", "sit down": "sit", "stand up": "stand", "lie down": "laydown",
     "lay down": "laydown", "cry out": "cry", "laughing": "laugh", "dancing": "dance", "waving": "wave", "heal": "healme",
     "help": "helpme", "out of mana": "oom", "rolling on the floor": "rofl", "curtsy": "curtsey", "congrats": "congratulate",
@@ -57,7 +59,7 @@ QUESTS, FRIENDS, GUILD, SHOT = "TOGGLEQUESTLOG", "TOGGLESOCIAL", "TOGGLEGUILDTAB
 WINDOW_NAME = {BAGS: "Bags", MAP: "Map", HERO: "Character", SPELLS: "Spellbook", TALENTS: "Talents",
                QUESTS: "Quest log", FRIENDS: "Friends", GUILD: "Guild", SHOT: "Screenshot"}
 WINDOWS = {
-    "bags": BAGS, "bag": BAGS, "all bags": BAGS, "inventory": BAGS, "backpack": BAGS,
+    "bags": BAGS, "bag": BAGS, "backs": BAGS, "all bags": BAGS, "inventory": BAGS, "backpack": BAGS,
     "map": MAP, "world map": MAP,
     "character": HERO, "character sheet": HERO, "character screen": HERO, "equipment": HERO,
     "spellbook": SPELLS, "spell book": SPELLS, "spells": SPELLS,
@@ -141,7 +143,7 @@ def find(text, custom=(), lang="en"):
     m = re.match(r"roll (?:a )?(\d{1,6})$", _digits(said.replace("a hundred", "100")))
     if m:
         return "line", "/roll " + m.group(1)
-    m = re.match(r"emotes? (.+)$", said)
+    m = re.match(r"emo(?:te)?s? (.+)$", said)
     if m:
         return "line", emote(m.group(1))
     window = re.sub(r"^(?:open|close|show)(?: up)? ", "", said)

@@ -78,6 +78,9 @@ def main(out, seconds):
                 elif sym == 0x76 and ev.xkey.state & ControlMask:
                     x.XConvertSelection(d, clip, utf8, prop, w, 0)
                     x.XFlush(d)
+                elif sym < 0xFFE1 or sym > 0xFFEE:  # (3.14: any other key, with shift / ctrl / alt)
+                    log.write("KEY %s%s%s%x\n" % ("shift+" if ev.xkey.state & 1 else "", "ctrl+" if ev.xkey.state & 4 else "",
+                                                 "alt+" if ev.xkey.state & 8 else "", sym))
             elif ev.type == SelectionNotify:
                 t, fmt, n, left = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
                 data = ctypes.c_void_p()

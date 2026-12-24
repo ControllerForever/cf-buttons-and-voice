@@ -720,7 +720,7 @@ class VoiceCommands314(unittest.TestCase):
         for said, line in (("Invite.", "/invite"), ("trade", "/trade"), ("Ready check!", "/readycheck"), ("Ready-check", "/readycheck"),
                            ("Roll.", "/roll"), ("roll 50", "/roll 50"), ("Roll a hundred.", "/roll 100"), ("Follow", "/follow target"),
                            ("Mark skull.", "/tm 8"), ("Emote greet", "/greet"), ("Emote wave.", "/wave"), ("emote thank you", "/thank"),
-                           ("Emote high five", "/highfive"), ("Emote looks around.", "/e looks around")):
+                           ("Emote high five", "/highfive"), ("Emote Greed.", "/greet"), ("Emo dance.", "/dance"), ("Dual", "/duel target"), ("Emote looks around.", "/e looks around")):
             self.assertEqual(self.f(said), ("line", line), said)
 
     def test_windows(self):
