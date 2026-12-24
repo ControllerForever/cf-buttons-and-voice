@@ -29,8 +29,11 @@ MARKS = {"star": 1, "circle": 2, "diamond": 3, "triangle": 4, "moon": 5, "square
 for _name, _n in MARKS.items():
     LINES["mark " + _name] = "/tm %d" % _n
 # (3.15, weakdayz: "mark skull" came back as mark of skull, mark's skull, mark's goal, skull mark)
-MARK_HEARD = {"goal": "skull", "skulls": "skull", "scull": "skull", "skol": "skull", "school": "skull", "stars": "star",
+MARK_HEARD = {"goal": "skull", "skulls": "skull", "scull": "skull", "skol": "skull", "sko": "skull", "starry": "star", "school": "skull", "stars": "star",
               "circles": "circle", "diamonds": "diamond", "triangles": "triangle", "squares": "square", "ex": "x"}
+# (3.15.1, Diail: just "skull") Not "goal" or "school" though: alone those are chat
+for _name in list(MARKS) + ["skulls", "scull", "skol", "sko", "stars", "starry", "circles", "diamonds", "triangles", "squares"]:
+    LINES[_name] = "/tm %d" % MARKS[MARK_HEARD.get(_name, _name)]
 LINES["clear mark"] = LINES["remove mark"] = "/tm 0"
 
 # ---- emotes: "emote wave" -> /wave ----
@@ -97,7 +100,7 @@ HELP = (
     ("With your target", (
         ("Invite \u00b7 Trade \u00b7 Inspect", "Invites, trades with or inspects your target"),
         ("Follow \u00b7 Duel", "Follows or duels your target"),
-        ("Mark skull \u00b7 Mark moon...", "Puts that mark on your target. Clear mark takes it off"))),
+        ("Skull \u00b7 Cross \u00b7 Moon \u00b7 Star...", "Puts that mark on your target (\"mark skull\" works too). Clear mark takes it off"))),
     ("Group and you", (
         ("Ready check \u00b7 Roll \u00b7 Roll 50", "Starts a ready check, or rolls"),
         ("Go AFK \u00b7 Do not disturb", "Sets your status. Say it again to clear it"),
@@ -155,11 +158,12 @@ def find(text, custom=(), lang="en"):
     if not said:
         return None
     words = said.split()
-    if len(words) > 2 and len(set(words)) == 1:  # (a very short clip: an engine can say it over and over)
-        said = words[0]
-    for words, does in custom:
-        if said == words:
-            return "line", does
+    once = words[0] if len(set(words)) == 1 else said  # (a very short clip: an engine can say it over and over)
+    for want in (said, once):
+        for own, does in custom:
+            if want == own:
+                return "line", does
+    said = once
     if lang and lang != "en":
         return None
     if said in LINES:

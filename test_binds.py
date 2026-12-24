@@ -868,6 +868,15 @@ class ChatAlwaysCloses315(unittest.TestCase):
         import cf_commands as c
         for said in ("Mark skull.", "Mark of skull", "Mark's skull", "Mark's goal.", "Skull mark", "Marks scull"):
             self.assertEqual(c.find(said), ("line", "/tm 8"), said)
+        for n, name in enumerate(("Star", "circle", "Diamond.", "triangle", "Moon!", "square", "Cross", "Skull."), 1):
+            self.assertEqual(c.find(name), ("line", "/tm %d" % n), name)
+        self.assertEqual(c.find("X."), ("line", "/tm 7"))
+        for said, n in (("Skull. Skull. Skull.", 8), ("Moon Moon", 5), ("Sko", 8), ("Starry.", 1)):  # (heard by the engines)
+            self.assertEqual(c.find(said), ("line", "/tm %d" % n), said)
+        self.assertEqual(c.find("go go", [("go go", "/cast Dash")]), ("line", "/cast Dash"))
+        self.assertIsNone(c.find("no no"))
+        for said in ("party skull", "say moon", "kill skull first", "skull is next", "goal", "school", "full moon"):
+            self.assertIsNone(c.find(said), said)
         for said in ("mark my words", "question mark", "Mark", "Mark is here", "nice goal"):
             self.assertIsNone(c.find(said), said)
 
@@ -897,7 +906,7 @@ class VoiceCommands314(unittest.TestCase):
     def test_only_by_itself(self):
         for said in ("Can you invite me?", "Say invite", "party invite", "my bags are full", "where is the map", "emote", "", "I'll trade you",
                      "follow me", "guild is great", "party ready check", "close", "close one", "all", "no", "yes", "ready", "thanks", "thank you", "drink", "wait",
-                     "hello", "sorry", "help", "moon", "wave at him", "come", "oom", "bye", "congrats"):
+                     "hello", "sorry", "help", "wave at him", "come", "oom", "bye", "congrats"):
             self.assertIsNone(self.f(said), said)
 
     def test_own(self):
