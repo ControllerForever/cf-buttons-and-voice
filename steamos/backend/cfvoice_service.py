@@ -32,7 +32,8 @@ DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}],
             "overlay": True, "wow_words": True, "custom_words": [], "mic": "",
             # (3.10, #cf-voice feedback: the same as the Windows app's talk_style / talk_digits /
             # talk_swaps / talk_translate / talk_wow_only)
-            "style": "normal", "digits": True, "marks": True, "swaps": [], "translate": "", "wow_only": False}
+            "style": "normal", "digits": True, "marks": True, "swaps": [], "translate": "", "wow_only": False,
+            "commands": True, "own_commands": []}  # (3.14: voice commands)
 RELEASES = "https://api.github.com/repos/ControllerForever/cf-buttons-and-voice/releases/latest"
 ZIP_URL = "https://github.com/ControllerForever/cf-buttons-and-voice/releases/latest/download/cf-voice.zip"
 
@@ -41,7 +42,8 @@ def core_config(cfg):
     """(pure) Our settings under the Windows app's names, for the shared helpers."""
     return {"talk_language": cfg.get("language", "en"), "talk_model": cfg.get("engine"),
             "talk_translate": cfg.get("translate") or None, "talk_style": cfg.get("style", "normal"),
-            "talk_digits": cfg.get("digits", True), "talk_marks": cfg.get("marks", True), "talk_swaps": cfg.get("swaps") or []}
+            "talk_digits": cfg.get("digits", True), "talk_marks": cfg.get("marks", True), "talk_swaps": cfg.get("swaps") or [],
+            "talk_commands": cfg.get("commands", True), "talk_own_commands": cfg.get("own_commands") or []}
 
 
 def newer(latest, mine):
@@ -209,6 +211,10 @@ class Service:
                 elif kind == "erase":
                     if deck_inject.wow_in_front():  # (never Backspaces in another window)
                         deck_inject.keys("erase:%d" % arg, "escape")
+                elif kind == "press":  # (3.14: a WoW key, as cf_commands.split_key gives it)
+                    import cf_commands
+                    if deck_inject.wow_in_front():
+                        deck_inject.keys("press:" + "+".join([m.lower() for m in arg[0]] + [cf_commands.NAMED[arg[1]][1]]))
                 elif kind == "sleep":
                     time.sleep(arg)
                 elif kind == "call":
@@ -326,8 +332,16 @@ class Service:
             self.last_heard = text or "(nothing)"
             import cf_text
             how, digits, swaps, out_lang, marks = core.write_settings(core_config(cfg))
-            line = core.route_text(text, channel, out_lang) if text else None
-            line = cf_text.write_line(line, how, digits, swaps, out_lang, marks) if line else None
+            # (3.14: "invite" -> /invite, "bags" -> WoW's own key for them)
+            command = core.spoken_command(core_config(cfg), text) if text else None
+            if command and command[0] == "window":
+                self.open_window(cfg, command[1], command[2])
+                return
+            if command:
+                line = command[1]
+            else:
+                line = core.route_text(text, channel, out_lang) if text else None
+                line = cf_text.write_line(line, how, digits, swaps, out_lang, marks) if line else None
             if line and cfg.get("wow_only"):
                 import deck_inject
                 if not deck_inject.wow_in_front():
@@ -375,6 +389,26 @@ class Service:
             self.set_state("ready", "Heard in %.2f s" % took)
 
         self.voice.stop(type_text)
+
+    def open_window(self, cfg, what, name):
+        """(3.14) "Bags": chat closes and WoW's own key for them is pressed."""
+        import cf_commands
+        import deck_inject
+        if not deck_inject.wow_in_front():  # (never a loose key in another program)
+            self.show("(%s: WoW isn't in front)" % name)
+            self.set_state("ready", "WoW isn't in front: nothing pressed")
+            return
+        if cfg["open_chat"]:
+            self.do(("keys", ("escape",)), ("sleep", 0.3))
+        key = cf_commands.key_for(what, cf_commands.saved_keys(cf_commands.deck_accounts(HOME)))
+        if key is None:
+            self.show("(%s has no key in WoW. Set one in WoW's Options > Keybindings)" % name)
+            self.set_state("ready", "%s has no key in WoW" % name)
+            return
+        self.do(("press", key))
+        self.cf_voice.beep("done", cfg["volume"])
+        self.show("(%s)" % name)
+        self.set_state("ready", name)
 
     HOLD = 0.35  # seconds
 
@@ -492,6 +526,9 @@ class Service:
         elif key == "swaps":
             import cf_text
             self.cfg["swaps"] = ["%s = %s" % (a, b) for a, b in cf_text.parse_swaps(value if isinstance(value, list) else str(value or ""))]
+        elif key == "own_commands":
+            import cf_commands
+            self.cfg["own_commands"] = ["%s = %s" % (a, b) for a, b in cf_commands.parse_custom(value if isinstance(value, list) else str(value or ""))]
         elif key in ("wow_words", "custom_words") and v:
             v.set_words(self.cfg["wow_words"], self.cfg["custom_words"])
         elif key in ("always", "mic") and v:

@@ -406,5 +406,55 @@ class PressAgainToSend(unittest.TestCase):
         self.assertIsNone(s.pending)
 
 
+class VoiceCommands314(unittest.TestCase):
+    """3.14: "invite" runs /invite, "bags" presses WoW's own key (as on Windows)."""
+
+    def worker(self, said, **cfg):
+        import types
+        w = svc.Service.__new__(svc.Service) if hasattr(svc, "Service") else None
+        cls = type(w) if w is not None else next(c for c in vars(svc).values() if isinstance(c, type) and hasattr(c, "open_window"))
+        w = cls.__new__(cls)
+        w.cfg = dict(svc.DEFAULTS, **cfg)
+        w.jobs, w.talking, w.pending, w.cancel_until, w.last_line = [], (0, "group", True), None, 0, ""
+        w.do = lambda *j: w.jobs.extend(j)
+        w.show = lambda t: None
+        w.set_state = lambda *a: None
+        w.tap_or_hold = types.SimpleNamespace(up=lambda: False)
+        w.waiting = svc.core.WaitingLine()
+        w.cf_voice = types.SimpleNamespace(beep=lambda *a: None)
+        w.voice = types.SimpleNamespace(stop=lambda done: done(said))
+        import deck_inject
+        old, deck_inject.wow_in_front = deck_inject.wow_in_front, lambda: True
+        try:
+            w.release()
+        finally:
+            deck_inject.wow_in_front = old
+        return w.jobs
+
+    def test_line_and_window(self):
+        self.assertIn(("paste", "/invite"), self.worker("Invite."))
+        self.assertEqual(self.worker("Bags.")[-1], ("press", (["SHIFT"], "B")))
+        self.assertIn(("paste", "/cfchat Bags."), self.worker("Bags.", commands=False))
+        self.assertIn(("paste", "/cast Pinto"), self.worker("Mount up", own_commands=["mount up = /cast Pinto"]))
+
+    def test_key_words(self):
+        import xtest_keys as x
+        for ok in ("press:shift+b", "press:m", "press:ctrl+shift+F5", "press:KP_1"):
+            self.assertTrue(x.PRESS.match(ok), ok)
+        for bad in ("press:", "press:b;ls", "press:shift+", "press:b\n--x"):
+            self.assertFalse(x.PRESS.match(bad), bad)
+
+    def test_deck_folder(self):
+        import tempfile
+        import cf_commands as c
+        with tempfile.TemporaryDirectory() as home:
+            self.assertIsNone(c.deck_accounts(home))
+            d = os.path.join(home, ".local/share/Steam/steamapps/compatdata/123/pfx/drive_c/Program Files (x86)/World of Warcraft/_forever_/WTF/Account")
+            os.makedirs(os.path.join(d, "ACC", "SavedVariables"))
+            with open(os.path.join(d, "ACC", "bindings-cache.wtf"), "w") as f:
+                f.write("bind I OPENALLBAGS")
+            self.assertEqual(c.key_for(c.BAGS, c.saved_keys(c.deck_accounts(home))), ([], "I"))
+
+
 if __name__ == "__main__":
     unittest.main()

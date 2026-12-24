@@ -2,6 +2,7 @@
 
     python3 xtest_keys.py enter|paste|escape [enter|paste|escape ...]
     python3 xtest_keys.py erase:12 -> 12 Backspaces (3.13)
+    python3 xtest_keys.py press:shift+b -> that key (3.14)
     python3 xtest_keys.py focus   -> prints the focused window's class and name (3.10)
 
 Uses the system's libX11 / libXtst through ctypes (no packages). Refuses when
@@ -9,10 +10,13 @@ no window has focus. Exit 0 = done, 2 = no display / focus, 3 = no XTEST.
 """
 import ctypes
 import ctypes.util
+import re
 import sys
 import time
 
-KEYSYMS = {"enter": 0xFF0D, "escape": 0xFF1B, "backspace": 0xFF08, "control": 0xFFE3, "v": 0x0076}
+KEYSYMS = {"enter": 0xFF0D, "escape": 0xFF1B, "backspace": 0xFF08, "control": 0xFFE3, "v": 0x0076,
+           "ctrl": 0xFFE3, "shift": 0xFFE1, "alt": 0xFFE9}
+PRESS = re.compile(r"press:(?:(?:ctrl|shift|alt)\+){0,3}[A-Za-z0-9_]{1,16}$")
 
 
 class _ClassHint(ctypes.Structure):
@@ -71,6 +75,8 @@ def main(actions):
     x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
     x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
     x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+    x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+    x11.XStringToKeysym.restype = ctypes.c_ulong
     x11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
     x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
     x11.XDefaultRootWindow.restype = ctypes.c_ulong
@@ -87,7 +93,8 @@ def main(actions):
             return 2
 
         def key(sym, down):
-            xt.XTestFakeKeyEvent(dpy, x11.XKeysymToKeycode(dpy, KEYSYMS[sym]), 1 if down else 0, 0)
+            code = KEYSYMS.get(sym) or x11.XStringToKeysym(sym.encode())
+            xt.XTestFakeKeyEvent(dpy, x11.XKeysymToKeycode(dpy, code), 1 if down else 0, 0)
             x11.XFlush(dpy)
 
         for act in actions:
@@ -97,6 +104,13 @@ def main(actions):
                 time.sleep(0.03)
                 key("v", False)
                 key("control", False)
+            elif act.startswith("press:"):
+                names = act[6:].split("+")
+                for n in names:
+                    key(n, True)
+                    time.sleep(0.03)
+                for n in reversed(names):
+                    key(n, False)
             elif act.startswith("erase:"):
                 for _ in range(int(act[6:])):
                     key("backspace", True)
@@ -116,4 +130,4 @@ def main(actions):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["focus"]:
         sys.exit(focus_info())
-    sys.exit(main([a for a in sys.argv[1:] if a in ("enter", "paste", "escape") or a[:6] == "erase:" and a[6:].isdigit()]))
+    sys.exit(main([a for a in sys.argv[1:] if a in ("enter", "paste", "escape") or a[:6] == "erase:" and a[6:].isdigit() or PRESS.match(a)]))

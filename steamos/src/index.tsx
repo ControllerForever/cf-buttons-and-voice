@@ -31,6 +31,8 @@ type Config = {
   digits: boolean;
   marks: boolean;
   swaps: string[];
+  commands: boolean;
+  own_commands: string[];
   translate: string;
   wow_only: boolean;
 };
@@ -131,6 +133,7 @@ function Content() {
   const { status, error, setStatus } = useStatus(500);
   const [words, setWords] = useState<string | null>(null);
   const [swaps, setSwaps] = useState<string | null>(null);
+  const [own, setOwn] = useState<string | null>(null);
   // (opening the panel asks GitHub for a newer version too, besides every 6 h)
   useEffect(() => {
     checkUpdate().catch(() => undefined);
@@ -391,6 +394,35 @@ function Content() {
             }}
           />
         </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Voice commands">
+        <PanelSectionRow>
+          <ToggleField
+            label="Voice commands"
+            description={'By itself: "invite", "trade", "ready check", "emote wave", "bags", "map"... "Say invite" types the word (English).'}
+            checked={!!cfg.commands}
+            onChange={(v) => change("commands", v)}
+          />
+        </PanelSectionRow>
+        {cfg.commands ? (
+          <PanelSectionRow>
+            <TextField
+              label="My commands"
+              description="What you say = what WoW gets, ; between: mount up = /cast Pinto; pulling = /y Pulling!"
+              value={own ?? (cfg.own_commands || []).join("; ")}
+              onChange={(e) => setOwn(e.target.value)}
+              onBlur={() => {
+                if (own === null) return;
+                change(
+                  "own_commands",
+                  own.split(";").map((w) => w.trim()).filter((w) => w),
+                );
+                setOwn(null);
+              }}
+            />
+          </PanelSectionRow>
+        ) : null}
       </PanelSection>
 
       <PanelSection title="Words">

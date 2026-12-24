@@ -189,7 +189,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.13.1"
+VERSION = "3.14"
 
 
 class WaitingLine:
@@ -717,6 +717,8 @@ def load_config(path=None):
             "talk_digits": data.get("talk_digits") is not False,
             "talk_marks": data.get("talk_marks") is not False,  # (3.12.2: "question mark" -> ?)
             "talk_swaps": _clean_swaps(data.get("talk_swaps")),
+            "talk_commands": data.get("talk_commands") is not False,  # (3.14: "invite" runs /invite)
+            "talk_own_commands": _clean_commands(data.get("talk_own_commands")),
             "talk_translate": data.get("talk_translate") if data.get("talk_translate") in LANGUAGE_NAME else None,
             "talk_wow_only": data.get("talk_wow_only") is True,
             # (3.13) mute in Discord while listening, and the key its Push to Mute listens to
@@ -773,6 +775,20 @@ def _clean_gyro_button(b):
     if isinstance(b, dict) and isinstance(b.get("guid"), str) and isinstance(b.get("button"), int):
         return {"guid": b["guid"], "device": str(b.get("device", "")), "button": b["button"], "label": str(b.get("label", ""))}
     return None
+
+
+def _clean_commands(lines):
+    """The player's own voice commands from the settings: ["mount up = /cast Pinto", ...]."""
+    import cf_commands
+    return ["%s = %s" % (a, b) for a, b in cf_commands.parse_custom(lines if isinstance(lines, list) else [])]
+
+
+def spoken_command(config, text):
+    """(pure, 3.14) What was said as a voice command (cf_commands.find), or None: a chat line."""
+    import cf_commands
+    if not config.get("talk_commands", True):
+        return None
+    return cf_commands.find(text, cf_commands.parse_custom(config.get("talk_own_commands") or []), typed_language(config))
 
 
 def _clean_swaps(swaps):
@@ -1066,6 +1082,19 @@ def windows_sender():
             return tap(0x0D, 0x1C)
         if key == "ESCAPE":
             return tap(0x1B, 0x01)
+        if key == "PRESS":  # (3.14: a WoW key like SHIFT-B, as cf_commands.split_key gives it)
+            import time
+            import cf_commands
+            mods, name = down
+            codes = [{"ALT": 0x12, "CTRL": 0x11, "SHIFT": 0x10}[m] for m in mods] + [cf_commands.NAMED[name][0]]
+            far = (0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2C, 0x2D, 0x2E, 0x6F)  # (extended keys)
+            for vk, up in [(vk, 0) for vk in codes] + [(vk, KEYEVENTF_KEYUP) for vk in reversed(codes)]:
+                inp = INPUT(type=1)
+                inp.u.ki = KEYBDINPUT(wVk=vk, wScan=user32.MapVirtualKeyW(vk, 0), dwFlags=up | (1 if vk in far else 0),
+                                      time=0, dwExtraInfo=OUR_KEYS)
+                sent("key %d" % vk, 1, user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)))
+                time.sleep(0.03)
+            return
         vk, scan = KEYS[key]
         inp = INPUT(type=1)
         inp.u.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=0 if down else KEYEVENTF_KEYUP, time=0, dwExtraInfo=OUR_KEYS)

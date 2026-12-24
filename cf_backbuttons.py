@@ -349,6 +349,24 @@ class Pads(threading.Thread):
         self.out.put(("overlay", "(cancelled)"))
         return True
 
+    def open_window(self, config, what, name, chat_open):
+        """(3.14) "Bags": chat closes and WoW's own key for them is pressed."""
+        import cf_voice
+        if not wow_in_front():  # (never a loose key in another program)
+            self.out.put(("overlay", "(%s: WoW isn't in front)" % name))
+            return
+        if chat_open:
+            self.send("ESCAPE", None)
+            time.sleep(0.3)
+        key = window_key(config, what)
+        core.note("voice command %s: key %s" % (name, "-".join(key[0] + [key[1]]) if key else "none"))
+        if key is None:
+            self.out.put(("overlay", "(%s has no key in WoW. Set one in WoW's Options > Keybindings)" % name))
+            return
+        self.send("PRESS", key)
+        cf_voice.beep("done", config.get("talk_volume", "normal"))
+        self.out.put(("overlay", "(%s)" % name))
+
     def talk(self, config, down, channel="default"):
         """Hold: chat opens (Enter) and the mic listens. Let go: the words
         go in (with the button's channel, or the one said first), and are
@@ -400,8 +418,16 @@ class Pads(threading.Thread):
         def type_text(text):
             import cf_text
             how, digits, swaps, out_lang, marks = core.write_settings(config)
-            line = core.route_text(text, channel, out_lang) if text else None
-            line = cf_text.write_line(line, how, digits, swaps, out_lang, marks) if line else None
+            # (3.14: "invite" -> /invite, "bags" -> WoW's own key for them)
+            command = core.spoken_command(config, text) if text else None
+            if command and command[0] == "window":
+                self.open_window(config, command[1], command[2], open_chat)
+                return
+            if command:
+                line = command[1]
+            else:
+                line = core.route_text(text, channel, out_lang) if text else None
+                line = cf_text.write_line(line, how, digits, swaps, out_lang, marks) if line else None
             if line and config.get("talk_wow_only") and not wow_in_front():
                 core.note("heard %r but WoW isn't in front any more (%s): not typed" % (text, front_title()))
                 self.out.put(("overlay", "(Not typed: WoW isn't in front. To allow other windows, turn off Only type into WoW)"))
@@ -486,6 +512,19 @@ def wow_in_front():
     """WoW (Wow.exe, WowClassic.exe ...) is the window in front."""
     exe, title = _front_process()
     return core.is_wow_window(exe, title)
+
+
+_ACCOUNTS = {}
+
+
+def window_key(config, what):
+    """(3.14) The key WoW has for a window, from its own settings (read again each time: it's a small file)."""
+    import cf_commands
+    import cf_sync
+    wow = config.get("sync_wow") or ""
+    if not _ACCOUNTS.get(wow):  # (looking for WoW takes a moment: once)
+        _ACCOUNTS[wow] = cf_sync.accounts_dir(wow or cf_sync.find_wow())
+    return cf_commands.key_for(what, cf_commands.saved_keys(_ACCOUNTS[wow]))
 
 
 def front_title():
@@ -1065,11 +1104,13 @@ def main_window():
     wowonly_var = tk.BooleanVar(value=config.get("talk_wow_only", False))
     digits_var = tk.BooleanVar(value=config.get("talk_digits", True))
     marks_var = tk.BooleanVar(value=config.get("talk_marks", True))
+    commands_var = tk.BooleanVar(value=config.get("talk_commands", True))
 
     def options_changed(*_):
         config["talk_open_chat"], config["talk_send"], config["talk_close"] = bool(open_var.get()), bool(send_var.get()), bool(close_var.get())
         config["talk_wow_only"], config["talk_digits"] = bool(wowonly_var.get()), bool(digits_var.get())
         config["talk_marks"] = bool(marks_var.get())
+        config["talk_commands"] = bool(commands_var.get())
         config["talk_always"], config["talk_overlay"] = bool(always_var.get()), bool(overlay_var.get())
         save()
         voice.set_always(config["talk_always"] and not pads.asleep, config.get("talk_mic"))
@@ -1400,6 +1441,37 @@ def main_window():
 
     tr_box.bind("<<ComboboxSelected>>", tr_changed)
     tr_refresh()
+
+    # (3.14, primalisten / 24ourcity) invite, trade, emotes, bags...
+    import cf_commands
+
+    def commands_help():
+        _, inner, done = sync_sheet("What you can say", "Say it by itself. In a longer line it stays normal chat.")
+        for title, items in cf_commands.HELP:
+            card_ = group(inner, title)
+            for said, does in items:
+                f_ = tk.Frame(card_, bg=C["pan"])
+                f_.pack(fill="x", padx=14, pady=4)
+                label(f_, said, font=("Segoe UI Semibold", 10), width=34, anchor="w", wraplength=int(270 * S)).pack(side="left", anchor="n")
+                label(f_, does, fg=C["mut"], wraplength=int(430 * S)).pack(side="left", anchor="w")
+        done()
+
+    def own_commands():
+        def done(text):
+            config["talk_own_commands"] = ["%s = %s" % (a, b_) for a, b_ in cf_commands.parse_custom(text)]
+            save()
+            bad = cf_commands.bad_lines(text)
+            status_var.set("My commands: %d saved.%s" % (len(config["talk_own_commands"]),
+                           "  Left out: %s (it needs = and a /)" % bad[0][:40] if bad else ""))
+        text_sheet("My commands", "One per line: what you say = what WoW gets, starting with a /   (mount up = /cast Pinto)",
+                   config.get("talk_own_commands", []), done)
+
+    b = group(pc, "Voice commands")
+    toggles(b, [("Voice commands", commands_var, "Say \"invite\", \"emote wave\" or \"bags\" by itself")])
+    _, right = cf_ui.row(b, C, "What you can say", "The whole list (English)")
+    ttk.Button(right, style="Ghost.TButton", text="Show", command=commands_help).pack(side="right")
+    _, right = cf_ui.row(b, C, "My commands", "Your own, in any language: mount up = /cast Pinto")
+    ttk.Button(right, style="Ghost.TButton", text="Edit", command=own_commands).pack(side="right")
     show_language()
     tk.Frame(pc, bg=C["bg"], height=int(18 * S)).pack(fill="x")
 

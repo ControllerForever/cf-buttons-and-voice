@@ -3,6 +3,9 @@ import sys
 import time
 import unittest
 
+import os
+from unittest import mock
+import cf_backbuttons_core as core
 import cf_binds
 
 G = "pad1"
@@ -704,6 +707,104 @@ class DeleteTheLine313(unittest.TestCase):
             self.assertIsNotNone(core.route_text(t), t)
         self.assertIsNone(core.route_text("Hallo zusammen, abbrechen.", lang="de"))
         self.assertIsNotNone(core.route_text("Wir sollten abbrechen.", lang="de"))
+
+
+class VoiceCommands314(unittest.TestCase):
+    """3.14 (primalisten, 24ourcity): "invite", "emote wave", "bags" by themselves are done, not typed."""
+
+    def f(self, text, custom=(), lang="en"):
+        import cf_commands
+        return cf_commands.find(text, cf_commands.parse_custom(list(custom)), lang)
+
+    def test_lines(self):
+        for said, line in (("Invite.", "/invite"), ("trade", "/trade"), ("Ready check!", "/readycheck"), ("Ready-check", "/readycheck"),
+                           ("Roll.", "/roll"), ("roll 50", "/roll 50"), ("Roll a hundred.", "/roll 100"), ("Follow", "/follow target"),
+                           ("Mark skull.", "/tm 8"), ("Emote greet", "/greet"), ("Emote wave.", "/wave"), ("emote thank you", "/thank"),
+                           ("Emote high five", "/highfive"), ("Emote looks around.", "/e looks around")):
+            self.assertEqual(self.f(said), ("line", line), said)
+
+    def test_windows(self):
+        for said, what in (("Bags.", "OPENALLBAGS"), ("Open bags", "OPENALLBAGS"), ("open my bags", "OPENALLBAGS"), ("Close the map.", "TOGGLEWORLDMAP"),
+                           ("Quest log", "TOGGLEQUESTLOG"), ("Guild", "TOGGLEGUILDTAB")):
+            self.assertEqual(self.f(said)[:2], ("window", what), said)
+
+    def test_only_by_itself(self):
+        for said in ("Can you invite me?", "Say invite", "party invite", "my bags are full", "where is the map", "emote", "", "I'll trade you",
+                     "follow me", "guild is great", "party ready check"):
+            self.assertIsNone(self.f(said), said)
+
+    def test_own(self):
+        own = ["Mount up! = /cast Pinto", "Taschen = /e packt", "no slash = hello", "bags = /e shows a bag"]
+        self.assertEqual(self.f("mount up.", own), ("line", "/cast Pinto"))
+        self.assertEqual(self.f("Taschen", own, "de"), ("line", "/e packt"))
+        self.assertEqual(self.f("bags", own), ("line", "/e shows a bag"))  # (the player's own wins)
+        self.assertIsNone(self.f("no slash", own))
+        self.assertIsNone(self.f("Invite", own, "de"))
+        import cf_commands
+        self.assertEqual(cf_commands.bad_lines("a = /b" + chr(10) + chr(10) + "c = d"), ["c = d"])
+
+    def test_keys(self):
+        import cf_commands as c
+        self.assertEqual(c.key_for(c.BAGS), (["SHIFT"], "B"))  # (read from WoW Forever 1.60.1)
+        self.assertEqual(c.key_for(c.BAGS, "bind SHIFT-B NONE"), ([], "B"))  # (then the backpack's)
+        changed = chr(10).join(("bind F4 NONE", "bind B TOGGLEWORLDMAP", "bind SHIFT-B NONE", "bind CTRL-B OPENALLBAGS", "bind N NONE", "bind C NONE", "bind BUTTON4 TOGGLECHARACTER0"))
+        self.assertEqual(c.key_for(c.BAGS, changed), (["CTRL"], "B"))
+        self.assertEqual(c.key_for(c.MAP, changed), ([], "B"))
+        self.assertIsNone(c.key_for(c.TALENTS, changed))
+        self.assertIsNone(c.key_for(c.HERO, changed))  # (a mouse button: not one we press)
+
+    def test_saved_keys(self):
+        import tempfile
+        import cf_commands as c
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(c.saved_keys(d), "")
+            for i, (acc, text) in enumerate((("OLD", "bind X OPENALLBAGS"), ("NEW", "bind Z OPENALLBAGS"))):
+                os.makedirs(os.path.join(d, acc, "SavedVariables"))
+                open(os.path.join(d, acc, "bindings-cache.wtf"), "w").write(text)
+                os.utime(os.path.join(d, acc, "SavedVariables"), (1000 + i, 1000 + i))
+            self.assertEqual(c.key_for(c.BAGS, c.saved_keys(d)), ([], "Z"))
+            hero = os.path.join(d, "NEW", "Realm", "Diail")
+            os.makedirs(os.path.join(hero, "SavedVariables"))
+            self.assertEqual(c.key_for(c.BAGS, c.saved_keys(d)), ([], "Z"))  # (no keys of its own)
+            open(os.path.join(hero, "bindings-cache.wtf"), "w").write("bind CTRL-B OPENALLBAGS")
+            self.assertEqual(c.key_for(c.BAGS, c.saved_keys(d)), (["CTRL"], "B"))
+        self.assertEqual(c.saved_keys(None), "")
+
+    def talk(self, said, front=True, **config):
+        import cf_backbuttons as m
+        cfg = core.load_config("no such file")
+        cfg.update(config)
+        sent = []
+        pads = m.Pads(cfg, lambda k, a: sent.append((k, a)))
+
+        class Voice:
+            def start(self, mic): return True
+            def stop(self, done): done(said)
+        pads.voice = Voice()
+        old = m.wow_in_front, m.window_key
+        m.wow_in_front, m.window_key = (lambda: front), (lambda c, what: ([], "B"))
+        try:
+            with mock.patch("cf_voice.beep"):
+                pads.talk(cfg, True, "group")
+                pads.talk(cfg, False, "group")
+        finally:
+            m.wow_in_front, m.window_key = old
+        return sent, pads
+
+    def test_talk_button(self):
+        sent, pads = self.talk("Invite.")
+        self.assertEqual(sent, [("ENTER", None), ("TYPE", ("/invite", False, False))])  # (no /cfchat in front)
+        self.assertTrue(pads.waiting.waiting())
+        self.assertEqual(self.talk("Bags.")[0], [("ENTER", None), ("ESCAPE", None), ("PRESS", ([], "B"))])
+        self.assertEqual(self.talk("Bags.", talk_open_chat=False)[0], [("PRESS", ([], "B"))])
+        self.assertNotIn("PRESS", [k for k, _ in self.talk("Bags.", front=False)[0]])
+        self.assertEqual(self.talk("Bags.", talk_commands=False)[0][1][1][0], "/cfchat Bags.")
+        self.assertEqual(self.talk("Say invite")[0][1][1][0], "/s Invite")
+
+    def test_settings_kept(self):
+        cfg = core.load_config("no such file")
+        self.assertTrue(cfg["talk_commands"])
+        self.assertEqual(cfg["talk_own_commands"], [])
 
 
 class MuteInDiscord313(unittest.TestCase):
