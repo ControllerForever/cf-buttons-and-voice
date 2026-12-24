@@ -41,6 +41,9 @@ class Pads(threading.Thread):
         self.tap_or_hold = core.TapOrHold()
         self.waiting = core.WaitingLine()  # a line left in chat: the next talk press sends it
         self.chat_keys_from = None  # (the waiting line whose Enter / Escape presses are being read)
+        self.opening = None  # (3.15: the thread that is opening chat right now)
+        self.b_letters = 0  # (3.15: B threw a line away: that many letters go once B is up)
+        self.late = False  # (3.15: chat opens only once there are words)
         self.talking = None  # (guid, button, entry) of the talk button held
         self.cancel_until = 0
         self.keys_held = set()  # (keyboard keys held, for keyboard talk buttons)
@@ -316,7 +319,10 @@ class Pads(threading.Thread):
             if pad == "a":
                 self.waiting.clear()  # (sent by hand)
             elif pad == "b" and not (dev.get("lt") or dev.get("rt")):
-                self.throw_away()
+                self.throw_away(by_b=True)
+            elif not down and self.b_letters and dev["by_index"].get(button) == "b":
+                letters, self.b_letters = self.b_letters, 0
+                self.chat_work(lambda: (time.sleep(0.1), self.delete_line(letters)))
             # (3.11) a back button acting as LT / RT / LT + LB ... on the virtual controller
             if self.mirror is not None and self.mirror.on():
                 import cf_binds
@@ -332,7 +338,7 @@ class Pads(threading.Thread):
                 kind, label = core.classify(button, dev["by_index"])
                 self.out.put(("press", dev["name"], label, key))
 
-    def throw_away(self):
+    def throw_away(self, by_b=False):
         """(3.13, weakdayz: B left the line in chat, and the next one was added to it) B with a line in
         chat, waiting or about to be sent: the line goes and chat closes. True = there was one."""
         pending, self.pending_send = self.pending_send, None
@@ -342,12 +348,57 @@ class Pads(threading.Thread):
         self.waiting.clear()
         if line is None:
             return False
-        if wow_in_front():  # (never Backspaces in another window)
-            self.send("ERASE", core.erase_count(line))
-            time.sleep(0.05)
-            self.send("ESCAPE", None)
+        if by_b:
+            # (WoW leaves chat on B by itself, at any moment until B is up, and keeps the words there:
+            # our Escape came after that and opened the game menu)
+            self.b_letters = core.erase_count(line)
+        else:
+            self.chat_ready()
+            self.delete_line(core.erase_count(line))
         self.out.put(("overlay", "(cancelled)"))
         return True
+
+    def delete_line(self, letters):
+        if wow_in_front():  # (never Backspaces in another window)
+            self.close_chat(letters)
+
+    def chat_work(self, what):
+        """Something for chat that takes a moment, on its own thread and in order."""
+        before = self.opening
+
+        def run():
+            if before is not None:
+                before.join(2)
+            what()
+
+        self.opening = threading.Thread(target=run, daemon=True)
+        self.opening.start()
+
+    def open_chat(self):
+        """(3.15, lunarwhaler: the game menu came up instead of chat) Chat is open after this, whether it was
+        before or not. The app can't see it, and Enter closes a chat that was still open. WoW's "/" key opens
+        it or only types a /, and a Backspace takes that away again. False = no such key here."""
+        if not (wow_in_front() and slash_works(self.mapper.config)):
+            return False
+        self.send("SLASH", None)
+        time.sleep(0.1)  # (WoW puts the / in a frame or two later)
+        self.send("ERASE", 1)
+        return True
+
+    def close_chat(self, letters=0):
+        """(3.15) Chat is closed after this, and never the game menu: opened first if it wasn't. `letters`:
+        that many are deleted, since Escape only empties the box in one of WoW's chat styles."""
+        sure = self.open_chat()
+        if letters:
+            self.send("ERASE", letters)
+        if sure or letters:
+            time.sleep(0.05)
+        self.send("ESCAPE", None)
+
+    def chat_ready(self):
+        t, self.opening = self.opening, None
+        if t is not None:
+            t.join(2)
 
     def open_window(self, config, what, name, chat_open):
         """(3.14) "Bags": chat closes and WoW's own key for them is pressed."""
@@ -359,12 +410,14 @@ class Pads(threading.Thread):
         line = cf_commands.addon_line(what, wow_accounts(config))
         if line:  # (Controller Forever's own window: its command, sent at once)
             core.note("voice command %s: %s" % (name, line))
-            self.send("TYPE", (line, True, config.get("talk_close", False)))
+            self.late_chat()
+            self.send("TYPE", (line, True, False))
+            self.after_sending(config)
             cf_voice.beep("done", config.get("talk_volume", "normal"))
             self.out.put(("overlay", "(%s)" % name))
             return
-        if chat_open:
-            self.send("ESCAPE", None)
+        if chat_open and not self.late:
+            self.close_chat()
             time.sleep(0.3)
         key = window_key(config, what)
         core.note("voice command %s: key %s" % (name, "-".join(key[0] + [key[1]]) if key else "none"))
@@ -374,6 +427,19 @@ class Pads(threading.Thread):
         self.send("PRESS", key)
         cf_voice.beep("done", config.get("talk_volume", "normal"))
         self.out.put(("overlay", "(%s)" % name))
+
+    def late_chat(self):
+        """(3.15) No "/" key: chat opens now that there are words."""
+        if self.late:
+            self.late = False
+            self.send("ENTER", None)
+            time.sleep(0.15)
+
+    def after_sending(self, config):
+        """Close chat after sending: safe with every chat style."""
+        if config.get("talk_close", False):
+            time.sleep(0.12)
+            self.close_chat()
 
     def talk(self, config, down, channel="default"):
         """Hold: chat opens (Enter) and the mic listens. Let go: the words
@@ -403,8 +469,13 @@ class Pads(threading.Thread):
             core.note("talk button down (channel %s): microphone %s, open chat %s"
                       % (channel, "on" if started else "DID NOT START", open_chat))
             if started:
-                if open_chat:
+                self.late = False
+                if open_chat and not wow_in_front():
                     self.send("ENTER", None)
+                elif open_chat:
+                    self.late = not slash_works(config)
+                    if not self.late:  # (on its own: it waits for WoW, and the controller shouldn't)
+                        self.chat_work(self.open_chat)
                 cf_voice.beep("start", config.get("talk_volume", "normal"))
                 self.out.put(("talk", "Listening... (%s)" % core.CHANNEL_LABEL.get(channel, channel)))
             return
@@ -414,9 +485,7 @@ class Pads(threading.Thread):
         if self.tap_or_hold.up() and self.waiting.take():
             core.note("talk button tapped: sending the line waiting in chat")
             self.send("ENTER", None)
-            if config.get("talk_close", False):
-                time.sleep(0.12)
-                self.send("ESCAPE", None)
+            self.after_sending(config)
             cf_voice.beep("done", config.get("talk_volume", "normal"))
             self.out.put(("overlay", "(sent)"))
         if getattr(self, "blocked_press", False):
@@ -425,6 +494,7 @@ class Pads(threading.Thread):
 
         def type_text(text):
             import cf_text
+            self.chat_ready()
             how, digits, swaps, out_lang, marks = core.write_settings(config)
             # (3.14: "invite" -> /invite, "bags" -> WoW's own key for them)
             command = core.spoken_command(config, text) if text else None
@@ -442,7 +512,12 @@ class Pads(threading.Thread):
                 return
             core.note("heard %r -> typing %r (send it: %s)" % (text, line, config.get("talk_send", False)))
             if line:
-                grace = config.get("talk_grace", 2) if config.get("talk_send", False) else 0
+                # (3.15, weakdayz: commands can go right away while lines wait)
+                now = bool(command and config.get("talk_send_commands", False))
+                send_it = now or config.get("talk_send", False)
+                if open_chat:
+                    self.late_chat()
+                grace = config.get("talk_grace", 2) if send_it and not now else 0
                 if grace and grace > 0:
                     # the words go in now; Enter after the grace, unless a tap cancels
                     self.send("TYPE", (line, False, False))
@@ -451,9 +526,7 @@ class Pads(threading.Thread):
                     def go():
                         self.pending_send = None
                         self.send("ENTER", None)
-                        if config.get("talk_close", False):
-                            time.sleep(0.12)
-                            self.send("ESCAPE", None)
+                        self.after_sending(config)
                         cf_voice.beep("done", config.get("talk_volume", "normal"))
                         self.out.put(("overlay", line))
 
@@ -463,15 +536,17 @@ class Pads(threading.Thread):
                     self.pending_send = timer
                     timer.start()
                     return
-                self.send("TYPE", (line, config.get("talk_send", False), config.get("talk_close", False)))
-                waits = open_chat and not config.get("talk_send", False)
+                self.send("TYPE", (line, send_it, False))
+                if send_it:
+                    self.after_sending(config)
+                waits = open_chat and not send_it
                 if waits:
                     self.waiting.put(line)
                 cf_voice.beep("done", config.get("talk_volume", "normal"))
                 self.out.put(("overlay", line + "   (tap to send, hold to delete)" if waits else line))
             else:
-                if open_chat:
-                    self.send("ESCAPE", None)
+                if open_chat and not self.late:
+                    self.close_chat()
                 self.out.put(("overlay", "(nothing)" if not text else "(cancelled)"))
 
         self.voice.stop(type_text)
@@ -538,6 +613,14 @@ def window_key(config, what):
     """(3.14) The key WoW has for a window, from its own settings (read again each time: it's a small file)."""
     import cf_commands
     return cf_commands.key_for(what, cf_commands.saved_keys(wow_accounts(config)))
+
+
+def slash_works(config):
+    """(3.15) WoW's "/" key can be pressed: this keyboard has a plain one and WoW still uses it for chat."""
+    import ctypes
+    import cf_commands
+    return (core.slash_code(ctypes.WinDLL("user32")) is not None
+            and cf_commands.slash_key(cf_commands.saved_keys(wow_accounts(config))))
 
 
 def front_title():
@@ -931,16 +1014,24 @@ def main_window():
             upd_bar.pack(fill="x", padx=26, pady=(10, 0), after=top)
             upd["shown"] = True
 
+    upd_wake = threading.Event()  # (3.15: set by Check now)
+
     def check_loop():
         time.sleep(5)
         while True:
+            asked = upd_wake.is_set()
+            upd_wake.clear()
             try:
                 upd["info"] = cf_update.check()
+                if asked:
+                    upd["msg"] = ("found" if upd["info"] else "newest", None)
                 if upd["info"]:
                     core.note("update: %s is out" % upd["info"]["latest"])
             except Exception as err:
                 core.note("update check failed: %s" % (err,))
-            time.sleep(6 * 3600)
+                if asked:
+                    upd["msg"] = ("nocheck", None)
+            upd_wake.wait(3600)  # (weakdayz: every hour, was every 6)
 
     def start_update():
         info = upd["info"]
@@ -968,6 +1059,11 @@ def main_window():
         msg, upd["msg"] = upd["msg"], None
         if msg and msg[0] == "pct":
             upd_var.set("Downloading %s... %d%%" % (upd["info"]["latest"], int(msg[1] * 100)))
+        elif msg and msg[0] == "found":
+            status_var.set("Version %s is out: press Update at the top." % upd["info"]["latest"])
+        elif msg and msg[0] in ("newest", "nocheck"):
+            status_var.set("You have the newest version (%s)." % VERSION if msg[0] == "newest" else
+                           "Couldn't reach GitHub to check. Try again in a moment.")
         elif msg and msg[0] == "fail":
             upd["busy"] = False
             upd_var.set("Update didn't download: %s" % msg[1])
@@ -1118,12 +1214,13 @@ def main_window():
     digits_var = tk.BooleanVar(value=config.get("talk_digits", True))
     marks_var = tk.BooleanVar(value=config.get("talk_marks", True))
     commands_var = tk.BooleanVar(value=config.get("talk_commands", True))
+    now_var = tk.BooleanVar(value=config.get("talk_send_commands", False))
 
     def options_changed(*_):
         config["talk_open_chat"], config["talk_send"], config["talk_close"] = bool(open_var.get()), bool(send_var.get()), bool(close_var.get())
         config["talk_wow_only"], config["talk_digits"] = bool(wowonly_var.get()), bool(digits_var.get())
         config["talk_marks"] = bool(marks_var.get())
-        config["talk_commands"] = bool(commands_var.get())
+        config["talk_commands"], config["talk_send_commands"] = bool(commands_var.get()), bool(now_var.get())
         config["talk_always"], config["talk_overlay"] = bool(always_var.get()), bool(overlay_var.get())
         save()
         voice.set_always(config["talk_always"] and not pads.asleep, config.get("talk_mic"))
@@ -1353,7 +1450,7 @@ def main_window():
     b = group(pc, "Sending")
     toggles(b, [("Open chat when I press", open_var, None),
                 ("Send when I let go", send_var, "Off: the line waits in chat. Tap your talk button to send it, hold it (or press B) to delete it"),
-                ("Close chat after sending", close_var, "Only if your chat stays open: otherwise it opens the game menu"),
+                ("Close chat after sending", close_var, "For chat styles that stay open after a line"),
                 ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing")])
     _, right = cf_ui.row(b, C, "Wait before sending", "Tap your talk button or press B in that time and the line is deleted")
     grace_box = ttk.Combobox(right, values=["0 s", "0.25 s", "0.5 s", "0.75 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"], state="readonly", width=7)
@@ -1480,7 +1577,8 @@ def main_window():
                    config.get("talk_own_commands", []), done)
 
     b = group(pc, "Voice commands")
-    toggles(b, [("Voice commands", commands_var, "Say \"invite\", \"emote wave\" or \"bags\" by itself")])
+    toggles(b, [("Voice commands", commands_var, "Say \"invite\", \"emote wave\" or \"bags\" by itself"),
+                ("Send commands right away", now_var, "Invite, mark skull or wave don't wait for your tap. Normal lines still do")])
     _, right = cf_ui.row(b, C, "What you can say", "The whole list (English)")
     ttk.Button(right, style="Ghost.TButton", text="Show", command=commands_help).pack(side="right")
     _, right = cf_ui.row(b, C, "My commands", "Your own, in any language: mount up = /cast Pinto")
@@ -2190,6 +2288,14 @@ def main_window():
     cf_ui.toggle_row(b, C, art, "Start with Windows", autostart_var, app_changed, "Opens hidden in the tray when you sign in")
     cf_ui.toggle_row(b, C, art, "Close to the tray", traymode_var, app_changed,
                      "The X hides the window and it keeps working. Quit from the tray icon.")
+
+    def check_now():
+        status_var.set("Looking for a newer version...")
+        upd_wake.set()
+
+    b = group(pa, "Updates")
+    _, right = cf_ui.row(b, C, "Version %s" % VERSION, "Looks for a new one every hour. When there is one, a bar with an Update button shows at the top")
+    ttk.Button(right, style="Ghost.TButton", text="Check now", command=check_now).pack(side="right")
     label(pa, "Keep the app open while you play: minimised or in the tray is fine.", fg=C["dim"],
           font=("Segoe UI", 9)).pack(anchor="w", padx=28, pady=(12, 0))
     tk.Frame(pa, bg=C["bg"], height=int(18 * S)).pack(fill="x")

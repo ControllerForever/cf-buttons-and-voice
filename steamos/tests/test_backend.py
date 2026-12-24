@@ -347,7 +347,9 @@ class PressAgainToSend(unittest.TestCase):
                 done(words.pop(0))
 
         s.voice = Voice()
-        s.do = lambda *jobs: s.jobs.extend(a[0] if k == "keys" else k for k, a in jobs if k != "sleep")
+        names = {("open",): "enter", ("close",): "escape"}  # ("words" only does something without a / key)
+        s.do = lambda *jobs: s.jobs.extend(a[0] if k == "keys" else names.get(a, "erase") if k == "chat" else k
+                                           for k, a in jobs if k != "sleep" and a != ("words",))
         s.show = s.set_state = lambda *a: None
         return s
 
@@ -443,6 +445,30 @@ class VoiceCommands314(unittest.TestCase):
             cf_commands.addon_line = old
         self.assertIn(("paste", "/cfchat Bags."), self.worker("Bags.", commands=False))
         self.assertIn(("paste", "/cast Pinto"), self.worker("Mount up", own_commands=["mount up = /cast Pinto"]))
+
+    def chat(self, slash, *what, front=True):
+        """The keys the typing thread presses for chat (3.15)."""
+        import deck_inject
+        w, pressed = svc.Service.__new__(svc.Service), []
+        w.slash_works = lambda: slash
+        with mock.patch.object(deck_inject, "wow_in_front", lambda: front), mock.patch.object(deck_inject, "keys", lambda *a: pressed.extend(a)):
+            for one in what:
+                w.chat(*one)
+        return pressed
+
+    def test_chat_closes_for_sure(self):
+        self.assertEqual(self.chat(True, ("open",), ("words",)), ["press:slash", "erase:1"])
+        self.assertEqual(self.chat(True, ("close",)), ["press:slash", "erase:1", "escape"])
+        self.assertEqual(self.chat(True, ("close", 9)), ["press:slash", "erase:10", "escape"])
+        self.assertEqual(self.chat(False, ("open",), ("close",)), [], "nothing heard, no / key: nothing pressed")
+        self.assertEqual(self.chat(False, ("open",), ("words",), ("close", 9)), ["enter", "erase:9", "escape"])
+        self.assertEqual(self.chat(True, ("open",), front=False), ["enter"])
+        self.assertEqual(self.chat(True, ("close", 9), front=False), [], "nothing deleted in another window")
+
+    def test_commands_right_away(self):
+        jobs = self.worker("Mark's goal.", send_commands=True)
+        self.assertEqual(jobs[-2:], [("paste", "/tm 8"), ("keys", ("enter",))])
+        self.assertEqual(self.worker("hello", send_commands=True)[-1][0], "paste")
 
     def test_key_words(self):
         import xtest_keys as x

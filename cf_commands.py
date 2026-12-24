@@ -28,6 +28,9 @@ LINES = {
 MARKS = {"star": 1, "circle": 2, "diamond": 3, "triangle": 4, "moon": 5, "square": 6, "cross": 7, "x": 7, "skull": 8}
 for _name, _n in MARKS.items():
     LINES["mark " + _name] = "/tm %d" % _n
+# (3.15, weakdayz: "mark skull" came back as mark of skull, mark's skull, mark's goal, skull mark)
+MARK_HEARD = {"goal": "skull", "skulls": "skull", "scull": "skull", "skol": "skull", "school": "skull", "stars": "star",
+              "circles": "circle", "diamonds": "diamond", "triangles": "triangle", "squares": "square", "ex": "x"}
 LINES["clear mark"] = LINES["remove mark"] = "/tm 0"
 
 # ---- emotes: "emote wave" -> /wave ----
@@ -63,6 +66,7 @@ salute shimmy shiver shrug sigh sit slap smile smirk snarl snicker sniff spit st
 ONE_BAG = "TOGGLEBACKPACK"  # (when all bags has no key)
 BAGS, MAP, HERO, SPELLS, TALENTS = "OPENALLBAGS", "TOGGLEWORLDMAP", "TOGGLECHARACTER0", "TOGGLESPELLBOOK", "TOGGLETALENTS"
 QUESTS, FRIENDS, GUILD, SHOT = "TOGGLEQUESTLOG", "TOGGLESOCIAL", "TOGGLEGUILDTAB", "SCREENSHOT"
+SLASH = "OPENCHATSLASH"  # (3.15: WoW's key that opens chat with a "/" in it)
 CLOSE = "TOGGLEGAMEMENU"  # (Escape: WoW closes every window with one press)
 CF_SPELLS = "CFSPELLBOOK"  # (Controller Forever's own; the game's when the addon isn't there)
 WINDOW_NAME = {BAGS: "Bags", MAP: "Map", HERO: "Character", SPELLS: "Spellbook", TALENTS: "Talents",
@@ -85,7 +89,7 @@ WINDOWS = {
 }
 # the game's own keys, for the ones the player never changed (WoW only saves changes)
 DEFAULT_KEYS = {BAGS: ["SHIFT-B"], ONE_BAG: ["B", "F12"], MAP: ["M"], HERO: ["C"], SPELLS: ["P"], TALENTS: ["N"], QUESTS: ["L"],
-                FRIENDS: ["O"], GUILD: ["J"], SHOT: ["PRINTSCREEN"], CLOSE: ["ESCAPE"]}
+                FRIENDS: ["O"], GUILD: ["J"], SHOT: ["PRINTSCREEN"], CLOSE: ["ESCAPE"], SLASH: ["/"]}
 
 
 # what the "What you can say" page shows
@@ -110,7 +114,7 @@ HELP = (
         ("Screenshot", "Takes one"))),
     ("Good to know", (
         ("Say invite", "Say the chat first and the word is typed instead"),
-        ("Lines and windows", "A command waits in chat like any line, or sends by itself if you have that on. Windows open right away"))),
+        ("Lines and windows", "A command waits in chat like any line, or goes right away with Send commands right away on. Windows open right away"))),
 )
 
 
@@ -160,6 +164,11 @@ def find(text, custom=(), lang="en"):
         return None
     if said in LINES:
         return "line", LINES[said]
+    m = (re.match(r"(?:mark|marks|mark's|marked|marc)(?: (?:of|a|the|as|with))? (\w+)$", said)
+         or re.match(r"(\w+) (?:mark|marks|marc)$", said))
+    mark = m and MARKS.get(MARK_HEARD.get(m.group(1), m.group(1)))
+    if mark:
+        return "line", "/tm %d" % mark
     m = re.match(r"roll (?:a )?(\d{1,6})$", _digits(said.replace("a hundred", "100")))
     if m:
         return "line", "/roll " + m.group(1)
@@ -233,6 +242,12 @@ def key_for(what, text=""):
         if got:
             return got
     return None
+
+
+def slash_key(text=""):
+    """(pure, 3.15) WoW opens chat with its own "/" key. With chat already open the same key only types a /,
+    so "/" and a Backspace always end with chat open."""
+    return "/" in keys_from(text)[SLASH]
 
 
 def addon_line(what, accounts):

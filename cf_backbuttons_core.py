@@ -189,7 +189,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.14"
+VERSION = "3.15"
 
 
 class WaitingLine:
@@ -246,6 +246,20 @@ class TapOrHold:
             return False
         timer.cancel()
         return True
+
+
+def slash_code(user32):
+    """(3.15) The Windows code of the key that types "/", or None when it needs Shift (a German keyboard)."""
+    try:
+        import ctypes
+        user32.GetKeyboardLayout.restype = ctypes.c_void_p
+        user32.VkKeyScanExW.restype = ctypes.c_short
+        user32.VkKeyScanExW.argtypes = [ctypes.c_wchar, ctypes.c_void_p]
+        thread = user32.GetWindowThreadProcessId(ctypes.c_void_p(user32.GetForegroundWindow()), None)
+        got = user32.VkKeyScanExW("/", ctypes.c_void_p(user32.GetKeyboardLayout(thread)))
+    except Exception:
+        return None
+    return got if 0 < got < 0x100 else None
 
 
 def erase_count(line):
@@ -717,6 +731,7 @@ def load_config(path=None):
             "talk_digits": data.get("talk_digits") is not False,
             "talk_marks": data.get("talk_marks") is not False,  # (3.12.2: "question mark" -> ?)
             "talk_swaps": _clean_swaps(data.get("talk_swaps")),
+            "talk_send_commands": data.get("talk_send_commands") is True,  # (3.15: commands go right away)
             "talk_commands": data.get("talk_commands") is not False,  # (3.14: "invite" runs /invite)
             "talk_own_commands": _clean_commands(data.get("talk_own_commands")),
             "talk_translate": data.get("talk_translate") if data.get("talk_translate") in LANGUAGE_NAME else None,
@@ -1082,6 +1097,9 @@ def windows_sender():
             return tap(0x0D, 0x1C)
         if key == "ESCAPE":
             return tap(0x1B, 0x01)
+        if key == "SLASH":  # (3.15) the key that types a "/" here; plain on most keyboards, not on all
+            at = slash_code(user32)
+            return tap(at, user32.MapVirtualKeyW(at, 0)) if at else None
         if key == "PRESS":  # (3.14: a WoW key like SHIFT-B, as cf_commands.split_key gives it)
             import time
             import cf_commands

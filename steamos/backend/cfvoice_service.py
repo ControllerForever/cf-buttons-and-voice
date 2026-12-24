@@ -33,7 +33,8 @@ DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}],
             # (3.10, #cf-voice feedback: the same as the Windows app's talk_style / talk_digits /
             # talk_swaps / talk_translate / talk_wow_only)
             "style": "normal", "digits": True, "marks": True, "swaps": [], "translate": "", "wow_only": False,
-            "commands": True, "own_commands": []}  # (3.14: voice commands)
+            "commands": True, "own_commands": [],
+            "send_commands": False}  # (3.14: voice commands)
 RELEASES = "https://api.github.com/repos/ControllerForever/cf-buttons-and-voice/releases/latest"
 ZIP_URL = "https://github.com/ControllerForever/cf-buttons-and-voice/releases/latest/download/cf-voice.zip"
 
@@ -148,7 +149,7 @@ class Service:
         time.sleep(20)  # (after the Deck has its network)
         while True:
             self.check_update()
-            time.sleep(6 * 3600)
+            time.sleep(3600)
 
     def stop(self):
         if self.reader:
@@ -208,9 +209,8 @@ class Service:
                     deck_inject.keys(*arg)
                 elif kind == "paste":
                     deck_inject.paste(arg, self.log)
-                elif kind == "erase":
-                    if deck_inject.wow_in_front():  # (never Backspaces in another window)
-                        deck_inject.keys("erase:%d" % arg, "escape")
+                elif kind == "chat":
+                    self.chat(*arg)
                 elif kind == "press":  # (3.14: a WoW key, as cf_commands.split_key gives it)
                     import cf_commands
                     if deck_inject.wow_in_front():
@@ -221,6 +221,46 @@ class Service:
                     arg()
             except Exception as err:
                 self.set_state("error", "Couldn't type it: %s" % (err,))
+
+    # (3.15, lunarwhaler: the game menu came up instead of chat) Nobody can see from here whether chat is
+    # open, and Enter closes one that still was. WoW's "/" key opens it or only types a /, and a Backspace
+    # takes that away: chat is open for sure. No such key: chat opens only once there are words.
+    late = False
+
+    def slash_works(self):
+        import cf_commands
+        import deck_inject
+        return deck_inject.slash_key() and cf_commands.slash_key(cf_commands.saved_keys(cf_commands.deck_accounts(HOME)))
+
+    def chat(self, what, letters=0):
+        """(on the typing thread) "open"; "words": something gets typed now; "close": closed for sure and
+        never the game menu, with that many letters deleted first."""
+        import deck_inject
+        if what == "words":
+            if self.late:
+                self.late = False
+                deck_inject.keys("enter")
+                time.sleep(0.1)
+            return
+        if what == "close" and self.late:  # (it never opened)
+            self.late = False
+            return
+        front = deck_inject.wow_in_front()
+        sure = front and self.slash_works()
+        if what == "open":
+            self.late = front and not sure
+            if self.late:
+                return
+        if sure:
+            deck_inject.keys("press:slash")
+            time.sleep(0.1)
+        elif what == "open":
+            deck_inject.keys("enter")
+        erase = letters if front else 0  # (never Backspaces in another window)
+        if sure or erase:
+            deck_inject.keys("erase:%d" % (erase + bool(sure)))
+        if what == "close" and (front or not letters):
+            deck_inject.keys("escape")
 
     def do(self, *jobs):
         for job in jobs:
@@ -255,6 +295,9 @@ class Service:
                 self.emit("cfv_line", "Talk button: %s" % " + ".join(combo))
             return
         edges = [c.update(held) for c in self.combos]
+        if self.b_letters and "B" not in held:  # (3.15: B is up, see throw_away)
+            letters, self.b_letters = self.b_letters, 0
+            self.do(("sleep", 0.1), ("chat", ("close", letters)))
         if not self.cfg["enabled"]:
             return
         if self.talking is None:
@@ -266,12 +309,15 @@ class Service:
             elif "A" in held:
                 self.waiting.clear()  # (sent by hand)
             elif "B" in held and not held & {"L2", "R2"}:
-                self.throw_away()
+                self.throw_away(by_b=True)
         elif edges[self.talking[0]] == "up":
             self.release()
 
-    def throw_away(self):
-        """(3.13) The line in chat, waiting or about to be sent: deleted, and chat closes."""
+    b_letters = 0
+
+    def throw_away(self, by_b=False):
+        """(3.13) The line in chat, waiting or about to be sent: deleted, and chat closes. After B only once
+        it's up: WoW leaves chat on B by itself, and an Escape after that opens the game menu (3.15)."""
         timer, self.pending = self.pending, None
         line = self.pending_line if timer is not None else self.waiting.line if self.waiting.waiting() else None
         if timer is not None:
@@ -279,7 +325,10 @@ class Service:
         self.waiting.clear()
         if line is None:
             return
-        self.do(("erase", core.erase_count(line)))
+        if by_b:
+            self.b_letters = core.erase_count(line)
+        else:
+            self.do(("chat", ("close", core.erase_count(line))))
         self.show("(cancelled)")
 
     def press(self, index):
@@ -306,7 +355,7 @@ class Service:
         self.talking = (index, channel, started)
         if started:
             if cfg["open_chat"]:
-                self.do(("keys", ("enter",)))
+                self.do(("chat", ("open",)))
             self.cf_voice.beep("start", cfg["volume"])
             self.set_state("listening", core.CHANNEL_LABEL.get(channel, channel))
         else:
@@ -318,7 +367,7 @@ class Service:
         if self.tap_or_hold.up() and self.waiting.take():
             self.do(("keys", ("enter",)))
             if self.cfg["close"]:
-                self.do(("sleep", 0.12), ("keys", ("escape",)))
+                self.do(("sleep", 0.12), ("chat", ("close",)))
             self.cf_voice.beep("done", self.cfg["volume"])
             self.show("(sent)")
         if not started or time.time() < self.cancel_until:
@@ -350,16 +399,19 @@ class Service:
                     return
             if not line:
                 if cfg["open_chat"]:
-                    self.do(("keys", ("escape",)))
+                    self.do(("chat", ("close",)))
                 self.show("(nothing)" if not text else "(cancelled)")
                 self.set_state("ready", "Heard nothing to type" if not text else "Cancelled")
                 return
             self.last_line = line
-            grace = float(cfg["grace"] or 0) if cfg["send"] else 0
+            # (3.15, weakdayz: commands can go right away while lines wait)
+            now = bool(command and cfg.get("send_commands"))
+            send_it = now or cfg["send"]
+            grace = float(cfg["grace"] or 0) if send_it and not now else 0
             if not cfg["open_chat"]:
                 self.do(("paste", line))
             else:
-                self.do(("sleep", 0.1), ("paste", line))
+                self.do(("chat", ("words",)), ("sleep", 0.1), ("paste", line))
             if grace > 0:
                 self.show("%s   (sending in %g s - tap or B to cancel)" % (line, grace))
 
@@ -367,7 +419,7 @@ class Service:
                     self.pending = None
                     self.do(("keys", ("enter",)))
                     if cfg["close"]:
-                        self.do(("sleep", 0.12), ("keys", ("escape",)))
+                        self.do(("sleep", 0.12), ("chat", ("close",)))
                     self.cf_voice.beep("done", cfg["volume"])
                     self.show(line)
 
@@ -377,11 +429,11 @@ class Service:
                 self.pending = timer
                 timer.start()
             else:
-                if cfg["send"]:
+                if send_it:
                     self.do(("keys", ("enter",)))
                     if cfg["close"]:
-                        self.do(("sleep", 0.12), ("keys", ("escape",)))
-                waits = cfg["open_chat"] and not cfg["send"]
+                        self.do(("sleep", 0.12), ("chat", ("close",)))
+                waits = cfg["open_chat"] and not send_it
                 if waits:
                     self.waiting.put(line)
                 self.cf_voice.beep("done", cfg["volume"])
@@ -401,15 +453,15 @@ class Service:
         accounts = cf_commands.deck_accounts(HOME)
         line = cf_commands.addon_line(what, accounts)
         if line:  # (Controller Forever's own window: its command, sent at once)
-            self.do(("sleep", 0.1), ("paste", line), ("keys", ("enter",)))
+            self.do(("chat", ("words",)), ("sleep", 0.1), ("paste", line), ("keys", ("enter",)))
             if cfg["close"]:
-                self.do(("sleep", 0.12), ("keys", ("escape",)))
+                self.do(("sleep", 0.12), ("chat", ("close",)))
             self.cf_voice.beep("done", cfg["volume"])
             self.show("(%s)" % name)
             self.set_state("ready", name)
             return
         if cfg["open_chat"]:
-            self.do(("keys", ("escape",)), ("sleep", 0.3))
+            self.do(("chat", ("close",)), ("sleep", 0.3))
         key = cf_commands.key_for(what, cf_commands.saved_keys(accounts))
         if key is None:
             self.show("(%s has no key in WoW. Set one in WoW's Options > Keybindings)" % name)

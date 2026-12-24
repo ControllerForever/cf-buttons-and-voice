@@ -33,6 +33,7 @@ type Config = {
   swaps: string[];
   commands: boolean;
   own_commands: string[];
+  send_commands: boolean;
   translate: string;
   wow_only: boolean;
 };
@@ -297,7 +298,7 @@ function Content() {
               />
             </PanelSectionRow>
             <PanelSectionRow>
-              <ToggleField label="Close chat after sending" description="Only if your chat stays open: otherwise it opens the game menu." checked={!!cfg.close} onChange={(v) => change("close", v)} />
+              <ToggleField label="Close chat after sending" description="For chat styles that stay open after a line." checked={!!cfg.close} onChange={(v) => change("close", v)} />
             </PanelSectionRow>
           </>
         ) : null}
@@ -405,6 +406,16 @@ function Content() {
             onChange={(v) => change("commands", v)}
           />
         </PanelSectionRow>
+        {cfg.commands ? (
+          <PanelSectionRow>
+            <ToggleField
+              label="Send commands right away"
+              description="Invite, mark skull or wave don't wait for your tap. Normal lines still do."
+              checked={!!cfg.send_commands}
+              onChange={(v) => change("send_commands", v)}
+            />
+          </PanelSectionRow>
+        ) : null}
         {cfg.commands ? (
           <PanelSectionRow>
             <TextField

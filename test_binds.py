@@ -566,6 +566,9 @@ class PressAgainToSend(unittest.TestCase):
         config = dict({"talk_open_chat": True, "talk_send": False, "talk_volume": "off"}, **settings)
         p = app.Pads(config, lambda key, arg: sent.append(key))
         p.voice = Voice()
+        for name, front in (("wow_in_front", lambda: True), ("slash_works", lambda c: False)):  # (no "/" key here)
+            self.addCleanup(setattr, app, name, getattr(app, name))
+            setattr(app, name, front)
         return p, config, sent
 
     def tap(self, p, config):
@@ -585,7 +588,7 @@ class PressAgainToSend(unittest.TestCase):
     def test_nothing_heard_still_closes(self):
         p, c, sent = self.pads([""])
         self.tap(p, c)
-        self.assertEqual(sent, ["ENTER", "ESCAPE"])
+        self.assertEqual(sent, [], "chat never opened, so nothing to close")
         self.assertFalse(p.waiting.waiting())
 
     def test_sent_by_hand(self):
@@ -646,17 +649,24 @@ class DeleteTheLine313(unittest.TestCase):
 
     tap = PressAgainToSend.tap
 
+    def b(self, p, wow=None):
+        p.press(DeleteTheLine313.PAD, 0, True)
+        if wow:
+            wow.focus_lost()
+        p.press(DeleteTheLine313.PAD, 0, False)
+        p.chat_ready()
+
     def test_b(self):
         p, c, sent = self.pads(["hello", "again"])
-        p.press(self.PAD, 0, True)
+        self.b(p)
         self.assertEqual(sent, [])  # (no line: B is only B)
         self.tap(p, c)
         p.press(dict(self.PAD, rt=True), 0, True)  # (RT + B is a spell: the line stays)
         self.assertEqual(sent, ["ENTER", "TYPE"])
-        p.press(self.PAD, 0, True)
+        self.b(p)
         # emptied first, then ONE Escape: a second would open the game menu in the classic chat style
         self.assertEqual(sent[2:], [("ERASE", 9), "ESCAPE"])
-        p.press(self.PAD, 0, True)
+        self.b(p)
         self.tap(p, c)
         self.assertEqual(sent[4:], ["ENTER", "TYPE"], "the next line starts fresh")
 
@@ -677,7 +687,7 @@ class DeleteTheLine313(unittest.TestCase):
         p, c, sent = self.pads(["hello"])
         self.tap(p, c)
         p.talk(c, True)
-        p.press(self.PAD, 0, True)
+        self.b(p)
         p.talk(c, False)
         self.assertEqual(sent[2:], [("ERASE", 9), "ESCAPE"], "no Enter that opens chat again")
 
@@ -686,7 +696,7 @@ class DeleteTheLine313(unittest.TestCase):
             p, c, sent = self.pads(["hello"], talk_send=True, talk_grace=5)
             self.tap(p, c)
             if b:
-                p.press(self.PAD, 0, True)
+                self.b(p)
             else:
                 self.tap(p, c)
             self.assertEqual(sent, ["ENTER", "TYPE", ("ERASE", 9), "ESCAPE"])
@@ -695,7 +705,7 @@ class DeleteTheLine313(unittest.TestCase):
     def test_other_window(self):
         p, c, sent = self.pads(["hello"], front=False)
         self.tap(p, c)
-        p.press(self.PAD, 0, True)
+        self.b(p)
         self.assertEqual(sent, ["ENTER", "TYPE"], "nothing deleted in another window")
         self.assertFalse(p.waiting.waiting())
 
@@ -707,6 +717,159 @@ class DeleteTheLine313(unittest.TestCase):
             self.assertIsNotNone(core.route_text(t), t)
         self.assertIsNone(core.route_text("Hallo zusammen, abbrechen.", lang="de"))
         self.assertIsNotNone(core.route_text("Wir sollten abbrechen.", lang="de"))
+
+class FakeWow:
+    """WoW's chat box as the app's keys see it. style "classic": it closes after a line and on Escape;
+    "im": it stays open after a line, and Escape empties it first."""
+
+    def __init__(self, style, opened=False, text=""):
+        self.style, self.open, self.text = style, opened, text
+        self.menu, self.said, self.lost, self.keys = False, [], [], []
+
+    def focus_lost(self):
+        """B, or a click in the world: the words stay on screen, but keys go to the game."""
+        self.open = False
+
+    def send(self, key, arg):
+        self.keys.append(key)
+        if key == "TYPE":
+            if self.open:
+                self.text += arg[0]
+            else:
+                self.lost.append(arg[0])
+            if arg[1]:
+                self.send("ENTER", None)
+        elif key == "ENTER":
+            if not self.open:
+                self.open = True
+            elif self.text:
+                self.said.append(self.text)
+                self.text, self.open = "", self.style == "im"
+            else:
+                self.open = False
+        elif key == "SLASH":
+            self.text = self.text + "/" if self.open else "/"  # (opened again: only the /)
+            self.open = True
+        elif key == "ERASE" and self.open:
+            self.text = self.text[:-arg] if arg else self.text
+        elif key == "ESCAPE":
+            if not self.open:
+                self.menu = True
+            elif self.style == "im" and self.text:
+                self.text = ""
+            else:
+                self.open, self.text = False, ""
+
+
+class ChatAlwaysCloses315(unittest.TestCase):
+    """3.15 (lunarwhaler: the game menu came up; owner: they must still be able to close chat)."""
+
+    def play(self, style, opened, words, slash=True, **settings):
+        import cf_backbuttons as app
+        wow = FakeWow(style, opened)
+
+        class Voice:
+            def start(self, mic): return True
+            def stop(self, done): done(words.pop(0))
+
+        cfg = dict({"talk_open_chat": True, "talk_send": False, "talk_volume": "off"}, **settings)
+        p = app.Pads(cfg, wow.send)
+        p.voice = Voice()
+        for name, new in (("wow_in_front", lambda: True), ("slash_works", lambda c: slash), ("window_key", lambda c, w: ([], "B"))):
+            self.addCleanup(setattr, app, name, getattr(app, name))
+            setattr(app, name, new)
+        return wow, p, cfg
+
+    def tap(self, p, cfg):
+        p.talk(cfg, True)
+        p.talk(cfg, False)
+
+    def every(self):
+        for style in ("classic", "im"):
+            for opened in (False, True):
+                yield style, opened
+
+    def test_nothing_or_cancel(self):
+        for style, opened in self.every():
+            for said in ("", "Cancel.", "Hello everyone, cancel."):
+                with self.subTest(style=style, opened=opened, said=said):
+                    wow, p, cfg = self.play(style, opened, [said])
+                    self.tap(p, cfg)
+                    self.assertEqual((wow.open, wow.menu, wow.said, wow.lost), (False, False, [], []))
+
+    def test_words_always_land_in_chat(self):
+        for style, opened in self.every():
+            with self.subTest(style=style, opened=opened):
+                wow, p, cfg = self.play(style, opened, ["hello"])
+                self.tap(p, cfg)
+                self.assertEqual((wow.open, wow.menu, wow.lost), (True, False, []))
+                self.assertTrue(wow.text.lower().endswith("hello"))
+                self.tap(p, cfg)  # (a tap sends it)
+                self.assertEqual((len(wow.said), wow.menu), (1, False))
+
+    def test_b_and_hold(self):
+        for style, opened in self.every():
+            for how in ("b", "hold", "closed by mouse, then b"):
+                with self.subTest(style=style, opened=opened, how=how):
+                    wow, p, cfg = self.play(style, opened, ["hello"])
+                    p.tap_or_hold.HOLD = 0.05
+                    self.tap(p, cfg)
+                    if how == "hold":
+                        p.talk(cfg, True)
+                        time.sleep(0.5)
+                        p.talk(cfg, False)
+                    else:
+                        if how != "b":
+                            wow.open, wow.text = False, ""
+                        DeleteTheLine313.b(self, p, wow)
+                    self.assertEqual((wow.open, wow.menu, wow.said), (False, False, []))
+
+    def test_close_after_sending(self):
+        for style, opened in self.every():
+            for grace in (0, 0.05):
+                with self.subTest(style=style, opened=opened, grace=grace):
+                    wow, p, cfg = self.play(style, opened, ["hello"], talk_send=True, talk_close=True, talk_grace=grace)
+                    self.tap(p, cfg)
+                    time.sleep(0.6 if grace else 0)
+                    self.assertEqual((wow.open, wow.menu, len(wow.said)), (False, False, 1))
+
+    def test_windows(self):
+        for style, opened in self.every():
+            with self.subTest(style=style, opened=opened):
+                wow, p, cfg = self.play(style, opened, ["Bags."])
+                self.tap(p, cfg)
+                self.assertEqual((wow.open, wow.menu, wow.keys[-1]), (False, False, "PRESS"))
+
+    def test_no_slash_key(self):
+        """(a German keyboard) chat opens only once there are words: nothing heard presses nothing"""
+        for style in ("classic", "im"):
+            wow, p, cfg = self.play(style, False, ["", "hello"], slash=False)
+            self.tap(p, cfg)
+            self.assertEqual((wow.keys, wow.menu), ([], False))
+            self.tap(p, cfg)
+            self.assertEqual((wow.open, wow.lost), (True, []))
+            DeleteTheLine313.b(self, p)
+            self.assertEqual((wow.open, wow.menu), (False, False))
+
+    def test_commands_right_away(self):
+        for said, sent in (("Mark skull.", 1), ("Wave.", 1), ("hello", 0)):
+            wow, p, cfg = self.play("classic", False, [said], talk_send_commands=True, talk_commands=True)
+            self.tap(p, cfg)
+            self.assertEqual((len(wow.said), p.waiting.waiting()), (sent, not sent), said)
+
+    def test_slash_key(self):
+        import cf_commands as c
+        self.assertTrue(c.slash_key(""))
+        self.assertTrue(c.slash_key("bind CTRL-/ TOGGLEWORLDMAP"))
+        self.assertFalse(c.slash_key("bind / NONE"))
+        self.assertFalse(c.slash_key("bind / TOGGLEWORLDMAP"))
+
+    def test_mark_heard(self):
+        import cf_commands as c
+        for said in ("Mark skull.", "Mark of skull", "Mark's skull", "Mark's goal.", "Skull mark", "Marks scull"):
+            self.assertEqual(c.find(said), ("line", "/tm 8"), said)
+        for said in ("mark my words", "question mark", "Mark", "Mark is here", "nice goal"):
+            self.assertIsNone(c.find(said), said)
 
 
 class VoiceCommands314(unittest.TestCase):
@@ -771,7 +934,7 @@ class VoiceCommands314(unittest.TestCase):
             self.assertIsNone(c.addon_line(c.SPELLS, acc))
             with mock.patch("cf_backbuttons.wow_accounts", lambda config: acc):
                 self.assertEqual(self.talk("Spellbook.")[0], [("ENTER", None), ("TYPE", ("/cr spellbook", True, False))])
-                self.assertEqual(self.talk("Close all.")[0][-2:], [("ESCAPE", None), ("PRESS", ([], "B"))])
+                self.assertEqual(self.talk("Close all.")[0], [("PRESS", ([], "B"))])
         self.assertIsNone(c.addon_line(c.CF_SPELLS, None))
 
     def test_saved_keys(self):
@@ -802,21 +965,21 @@ class VoiceCommands314(unittest.TestCase):
             def start(self, mic): return True
             def stop(self, done): done(said)
         pads.voice = Voice()
-        old = m.wow_in_front, m.window_key
-        m.wow_in_front, m.window_key = (lambda: front), (lambda c, what: ([], "B"))
+        old = m.wow_in_front, m.window_key, m.slash_works
+        m.wow_in_front, m.window_key, m.slash_works = (lambda: front), (lambda c, what: ([], "B")), (lambda c: False)
         try:
             with mock.patch("cf_voice.beep"):
                 pads.talk(cfg, True, "group")
                 pads.talk(cfg, False, "group")
         finally:
-            m.wow_in_front, m.window_key = old
+            m.wow_in_front, m.window_key, m.slash_works = old
         return sent, pads
 
     def test_talk_button(self):
         sent, pads = self.talk("Invite.")
         self.assertEqual(sent, [("ENTER", None), ("TYPE", ("/invite", False, False))])  # (no /cfchat in front)
         self.assertTrue(pads.waiting.waiting())
-        self.assertEqual(self.talk("Bags.")[0], [("ENTER", None), ("ESCAPE", None), ("PRESS", ([], "B"))])
+        self.assertEqual(self.talk("Bags.")[0], [("PRESS", ([], "B"))])
         self.assertEqual(self.talk("Bags.", talk_open_chat=False)[0], [("PRESS", ([], "B"))])
         self.assertNotIn("PRESS", [k for k, _ in self.talk("Bags.", front=False)[0]])
         self.assertEqual(self.talk("Bags.", talk_commands=False)[0][1][1][0], "/cfchat Bags.")

@@ -3,6 +3,7 @@
     python3 xtest_keys.py enter|paste|escape [enter|paste|escape ...]
     python3 xtest_keys.py erase:12 -> 12 Backspaces (3.13)
     python3 xtest_keys.py press:shift+b -> that key (3.14)
+    python3 xtest_keys.py slash   -> exit 0 when the / key needs no Shift (3.15)
     python3 xtest_keys.py focus   -> prints the focused window's class and name (3.10)
 
 Uses the system's libX11 / libXtst through ctypes (no packages). Refuses when
@@ -63,6 +64,22 @@ def focus_info():
         return 0
     finally:
         x11.XCloseDisplay(dpy)
+
+
+def slash_plain():
+    """0 when the keyboard's / key types it without Shift."""
+    x11 = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+    x11.XKeycodeToKeysym.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_int]
+    x11.XKeycodeToKeysym.restype = ctypes.c_ulong
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        return 2
+    code = x11.XKeysymToKeycode(dpy, 0x2F)
+    return 0 if code and x11.XKeycodeToKeysym(dpy, code, 0) == 0x2F else 1
 
 
 def main(actions):
@@ -128,6 +145,8 @@ def main(actions):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["slash"]:
+        sys.exit(slash_plain())
     if sys.argv[1:2] == ["focus"]:
         sys.exit(focus_info())
     sys.exit(main([a for a in sys.argv[1:] if a in ("enter", "paste", "escape") or a[:6] == "erase:" and a[6:].isdigit() or PRESS.match(a)]))

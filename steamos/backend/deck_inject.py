@@ -91,6 +91,20 @@ def paste(line, log=print):
     log("pasted a line (%d chars)" % len(line))
 
 
+def slash_key():
+    """(3.15) The "/" key types a plain / on this keyboard (a German one needs Shift)."""
+    global _slash
+    if _slash is None:
+        try:
+            _slash = _run_as(_user(), [_py(), "-I", os.path.join(HERE, "xtest_keys.py"), "slash"], timeout=3).returncode == 0
+        except Exception:
+            return False
+    return _slash
+
+
+_slash = None
+
+
 def front_window():
     """(class, title) of the focused window on the game's display, or None if it can't be read."""
     try:

@@ -38,7 +38,8 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 **Switches**
 - **Open chat when I press it** - on.
 - **Send it when I let go** - on for quick chat; off if you like to check the line first: press your talk button again (or Enter) to send it.
-- **Close chat after sending** - off. Only turn it on if your chat box stays open after a line is sent; otherwise it opens the game menu.
+- **Close chat after sending** - off. For chat styles that stay open after a line is sent. From 3.15 it never opens the game menu.
+- **Closing chat** (3.15) - WoW can't tell the app whether chat is open, so the app uses WoW's own "/" key (Open Chat Slash) and takes the / away again: chat is then open for sure, and one Escape closes it. No plain / key on your keyboard, or no key set for it in WoW? Then chat opens when you let go instead of when you press.
 - **Always listening** - on with a wired or USB headset (catches your first word); off with Bluetooth.
 - **Show the words on screen** - shows what it heard, at the top, middle or bottom, or anywhere you drag it with **Move it** (WoW must be windowed or borderless).
 - **WoW words** - on. Add your characters, guild and friends under **My words**.
@@ -49,7 +50,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 - **Numbers as digits** - on: "pull in ten" is typed "pull in 10", "twenty five gold" is "25 gold" ("that one" stays a word).
 - **Spoken punctuation** (English, from 3.12.2) - on: say "question mark", "exclamation mark" or "comma" and it types the mark, in every text style. "A question mark" stays words. The engines also put marks in by themselves; Casual takes those out, and with Fast WoW sometimes a said one too.
 - **Word swaps** - your own: one per line, `what it hears = what it types` (`them = dem`, `you = ya`, `are you = r u`). **Add troll talk** fills in a fun set.
-- **Voice commands** (3.14, English) - said by themselves, they are done instead of typed: "invite", "trade", "inspect", "follow", "duel" (your target), "mark skull", "ready check", "roll", "wave" (clear actions; "emote ready" for any WoW emote), and windows: "bags", "map", "spellbook" (Controller Forever's own if you have it), "close all"... In a longer line they stay words, and "say invite" types the word. Chat page: What you can say has the list, My commands takes your own ("mount up = /cast Pinto", any language). Windows open with the key you have for them in WoW. No spells or targeting built in.
+- **Voice commands** (from 3.14, English) - said by themselves, they are done instead of typed: "invite", "trade", "inspect", "follow", "duel" (your target), "mark skull", "ready check", "roll", "wave" (clear actions; "emote ready" for any WoW emote), and windows: "bags", "map", "spellbook" (Controller Forever's own if you have it), "close all"... In a longer line they stay words, and "say invite" types the word. Chat page: What you can say has the list, My commands takes your own ("mount up = /cast Pinto", any language). Windows open with the key you have for them in WoW. **Send commands right away** (3.15, off): commands don't wait for your tap, normal lines still do. No spells or targeting built in.
 - **Type it in** - live translation: speak your language, it's typed in another. Any language into English (Whisper), and English to and from Deutsch, Nederlands, Svenska, Français, Español, Italiano, Português and Русский (Canary, about 1 s). It's machine translation: short, simple lines come out best. Say the channel first in the language you speak ("Groep, ...") - it's translated along with the line.
 
 **Engine**

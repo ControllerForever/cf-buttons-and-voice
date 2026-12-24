@@ -14,7 +14,7 @@ It's a [Decky Loader](https://decky.xyz) plugin and the Steam Deck twin of the W
    and press **Install**. (Or download `cf-voice.zip` and use **Install Plugin from ZIP File**.)
 5. Open **CF Voice** in the Decky list. The first time it downloads its speech model (Fast WoW for English, about 300 MB) - wait for **Ready**.
 
-**Updating:** from 3.10 on, CF Voice checks GitHub for a newer version (when you open it, and every 6 hours) and shows **Update to X** at the top: press it and confirm Decky's prompt. Your settings stay. (Or do step 4 again - the link always gets the newest version.)
+**Updating:** from 3.10 on, CF Voice checks GitHub for a newer version (when you open it, and every hour) and shows **Update to X** at the top: press it and confirm Decky's prompt. Your settings stay. (Or do step 4 again - the link always gets the newest version.)
 
 ## Use
 
@@ -28,7 +28,7 @@ It's a [Decky Loader](https://decky.xyz) plugin and the Steam Deck twin of the W
 - **Sending:** Open chat when I press it, Send it when I let go (off = the line waits in chat for you to check; tap your talk button to send it, hold it to delete it), Wait before sending (tap your talk button in that time to throw the line away), Close chat after sending (only if your chat stays open, otherwise it opens the game menu), Only type into WoW (in Desktop Mode, Discord or a browser in front gets nothing).
 - **Type it in:** live translation - speak your language, typed in another (any language into English; English to and from the European languages).
 - **Writing:** Text style (Normal / No full stops / Casual = lowercase, no punctuation), Numbers as digits ("pull in 10"), Spoken punctuation (say "question mark"), Word swaps (`them = dem, you = ya`).
-- **Voice commands** (3.14, English): said by themselves they are done instead of typed: "invite", "trade", "duel" (your target), "ready check", "roll", "wave", "bags", "map", "spellbook", "close all"... "Say invite" types the word. My commands takes your own (`mount up = /cast Pinto`). Windows open with the key you have for them in WoW.
+- **Voice commands** (from 3.14, English): said by themselves they are done instead of typed: "invite", "trade", "duel" (your target), "ready check", "roll", "wave", "bags", "map", "spellbook", "close all"... "Say invite" types the word. My commands takes your own (`mount up = /cast Pinto`). **Send commands right away** (3.15, off): commands don't wait for your tap. Windows open with the key you have for them in WoW.
 - **Listening:** Always listening (wired / USB mic: catches the first word), Beep volume (Off / Quiet / Normal / Loud), Show the words on screen (a Steam notification with each line), Microphone, Test microphone.
 - **Words:** WoW words (zones, spells, LFG / OOM... spelt the game's way) and Your own words (characters, guild, friends).
 
