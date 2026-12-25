@@ -4,6 +4,7 @@ import time
 import unittest
 
 import os
+import tempfile
 from unittest import mock
 import cf_backbuttons_core as core
 import cf_binds
@@ -879,6 +880,131 @@ class ChatAlwaysCloses315(unittest.TestCase):
             self.assertIsNone(c.find(said), said)
         for said in ("mark my words", "question mark", "Mark", "Mark is here", "nice goal"):
             self.assertIsNone(c.find(said), said)
+
+
+class WordsReachChat316(unittest.TestCase):
+    """3.16 (rook4958: the words never got to chat; bowdy.1337: a streamed PC pastes its own clipboard)."""
+    play, tap = ChatAlwaysCloses315.play, ChatAlwaysCloses315.tap
+
+    def test_chat_closed_while_talking(self):
+        for style in ("classic", "im"):
+            for said in ("hello", "Mark skull."):
+                wow, p, cfg = self.play(style, False, [said])
+                p.talk(cfg, True)
+                p.chat_ready()
+                wow.open = False
+                p.talk(cfg, False)
+                self.assertEqual((wow.open, wow.lost, wow.menu), (True, [], False))
+                self.assertTrue(wow.text)
+
+    def test_controller_never_waits_for_the_folder(self):
+        import cf_backbuttons as app
+        wow, p, cfg = self.play("classic", False, ["hello"])
+        app.slash_works = lambda c: time.sleep(0.5) or True
+        t = time.time()
+        p.talk(cfg, True)
+        self.assertLess(time.time() - t, 0.3)
+        p.talk(cfg, False)
+        self.assertEqual((wow.open, wow.lost), (True, []))
+
+    def test_wow_folder(self):
+        import cf_backbuttons as app
+        import cf_sync
+        with tempfile.TemporaryDirectory() as d:
+            game = os.path.join(d, "Spiele", "_forever_")
+            acc = os.path.join(game, "WTF", "Account")
+            os.makedirs(acc)
+            looks = []
+            with mock.patch.dict(app._RUNNING, clear=True), mock.patch.dict(app._ACCOUNTS, clear=True), \
+                    mock.patch.object(cf_sync, "find_wow", lambda: looks.append(1)):
+                self.assertIsNone(app.wow_accounts({}))
+                self.assertIsNone(app.wow_accounts({}))
+                self.assertEqual(len(looks), 1, "looked for once, not at every press")
+                with mock.patch.object(app, "_front_process", lambda: (os.path.join(game, "Wow.exe"), "World of Warcraft")):
+                    self.assertTrue(app.wow_in_front())
+                self.assertEqual(os.path.normcase(app.wow_accounts({})), os.path.normcase(acc))
+
+    def test_letters_setting(self):
+        for on, key in ((False, "TYPE"), (True, "TYPE_LETTERS")):
+            sent = []
+            wow, p, cfg = self.play("classic", False, ["hello"], talk_letters=on)
+            p.send = lambda k, a: sent.append((k, a))
+            self.tap(p, cfg)
+            self.assertIn((key, ("hello", False, False)), sent)
+
+    def test_wow_as_administrator(self):
+        import cf_backbuttons as app
+        wow, p, cfg = self.play("classic", False, ["hello"])
+        with mock.patch.object(app, "walled", lambda: True):
+            self.tap(p, cfg)
+        said = []
+        while not p.out.empty():
+            said.append(p.out.get())
+        self.assertEqual(said[-1], ("overlay", app.WALLED))
+        self.assertFalse(p.waiting.waiting())
+
+    def test_elevated(self):
+        import ctypes
+        import cf_backbuttons as app
+        k, a = (ctypes.WinDLL(n, use_last_error=True) for n in ("kernel32", "advapi32"))
+        k.OpenProcess.restype = ctypes.c_void_p
+        self.assertEqual(app.elevated(k, a, os.getpid()), bool(ctypes.windll.shell32.IsUserAnAdmin()))
+
+    def test_which_letters(self):
+        ascii_ = lambda c: c.isascii()
+        self.assertEqual(core.letters_to_type("/cfchat Don\u2019t pull\u2026 caf\u00e9!", ascii_), "/cfchat Don't pull... cafe!")
+        self.assertEqual(core.letters_to_type("caf\u00e9", lambda c: True), "caf\u00e9")
+        for line in ("\u043f\u0440\u0438\u0432\u0435\u0442", "\ud55c\uad6d", "hi \U0001f600"):
+            self.assertIsNone(core.letters_to_type(line, ascii_), line)
+
+    def test_the_keys_type_the_line(self):
+        """The presses, read back the way Windows would (none is really sent)."""
+        import ctypes
+        send = core.windows_sender()
+        u, pressed = send.user32, []
+
+        def take(n, arr, size):
+            pressed.extend((i.u.ki.wVk, i.u.ki.dwFlags, i.u.ki.dwExtraInfo) for i in arr)
+            return n
+        u.SendInput = take
+        for caps in (0, 1):
+            u.GetKeyState = lambda vk: caps
+            del pressed[:]
+            with mock.patch.object(core, "note", lambda t: None):
+                send("TYPE_LETTERS", ("/cfchat Don\u2019t PULL! caf\u00e9 (2/5) @ 7:30? #1 \"ok\" ~x_y", False, False))
+            layout = ctypes.c_void_p(u.GetKeyboardLayout(0))
+            down, out = set(), ""
+            for vk, flags, ours in pressed:
+                self.assertEqual(ours, core.OUR_KEYS)
+                if flags & 2:
+                    down.discard(vk)
+                    continue
+                down.add(vk)
+                if vk in (0x10, 0xA5):
+                    continue
+                keys, buf = (ctypes.c_ubyte * 256)(), ctypes.create_unicode_buffer(8)
+                for k in down:
+                    keys[k] = 0x80
+                if 0xA5 in down:
+                    keys[0x11] = keys[0x12] = 0x80
+                keys[0x14] = caps
+                if u.ToUnicodeEx(vk, u.MapVirtualKeyW(vk, 0), keys, buf, 8, 4, layout) == 1:
+                    out += buf[0]
+            self.assertEqual(down, set(), "every key is let go")
+            self.assertIn(out.replace("\u00e9", "e"), ("/cfchat Don't PULL! cafe (2/5) @ 7:30? #1 \"ok\" ~x_y",
+                                                       "/cfchat Don\u2019t PULL! cafe (2/5) @ 7:30? #1 \"ok\" ~x_y"))
+
+    def test_a_broken_recording_still_ends(self):
+        import cf_voice
+        got = []
+        v = cf_voice.Voice(lambda t: None, lambda *a: None)
+        v.model, v.held, v.started, v.chunks = object(), True, time.time() - 1, ["not sound"]
+        with mock.patch.object(core, "note", lambda t: None), mock.patch.object(cf_voice, "log_heard", lambda *a, **k: None):
+            v.stop(got.append)
+            end = time.time() + 2
+            while not got and time.time() < end:
+                time.sleep(0.02)
+        self.assertEqual((got, v.held), ([None], False))
 
 
 class ShortWords3151(unittest.TestCase):

@@ -36,6 +36,7 @@ type Config = {
   send_commands: boolean;
   translate: string;
   wow_only: boolean;
+  letters: boolean;
 };
 type Status = {
   state: string;
@@ -308,6 +309,14 @@ function Content() {
             description="Discord, a browser or any other window gets nothing."
             checked={!!cfg.wow_only}
             onChange={(v) => change("wow_only", v)}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Type the letters instead of pasting"
+            description="For a PC you stream to this Deck (Moonlight). A little slower."
+            checked={!!cfg.letters}
+            onChange={(v) => change("letters", v)}
           />
         </PanelSectionRow>
       </PanelSection>

@@ -44,6 +44,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 - **Show the words on screen** - shows what it heard, at the top, middle or bottom, or anywhere you drag it with **Move it** (WoW must be windowed or borderless).
 - **WoW words** - on. Add your characters, guild and friends under **My words**.
 - **Only type into WoW** - on if you also use Discord or a browser: when WoW isn't the window in front, nothing is typed anywhere.
+- **Type the letters instead of pasting** - on if WoW runs on another PC and you stream it to this one (Moonlight): that PC has its own clipboard. Accents a keyboard has no key for are left off.
 
 **Writing** (3.10)
 - **Text style** - *Normal* (as heard), *No full stops*, or *Casual*: all lowercase, no punctuation ("ready to pull in 10" instead of "Ready to pull in ten.").
@@ -88,7 +89,7 @@ On our WoW test set (281 spoken lines, six voices and accents): Fast WoW 7.7% wo
 
 **Microphone:** your headset's USB dongle or a wired mic. Avoid Bluetooth "Hands-Free" mics - they drop the game's sound to phone-call quality.
 
-**If it hears you but types nothing in WoW:** run the app the same way as WoW / Battle.net - both as administrator, or neither.
+**If it hears you but types nothing in WoW:** run the app the same way as WoW / Battle.net - both as administrator, or neither. The app tells you when that's the reason.
 
 ## Gyro aim (optional, from 3.11)
 

@@ -30,9 +30,11 @@ def _py():
     return py if os.path.exists(py) else sys.executable
 
 
-def _keys(user, *actions):
-    """XTEST key presses in the focused window (run as the player)."""
-    r = _run_as(user, [_py(), "-I", os.path.join(HERE, "xtest_keys.py")] + list(actions), timeout=5)
+def _keys(user, *actions, data=None):
+    """XTEST key presses in the focused window (run as the player). False: that line can't be typed."""
+    r = _run_as(user, [_py(), "-I", os.path.join(HERE, "xtest_keys.py")] + list(actions), data, timeout=10)
+    if r.returncode == 4:
+        return False
     if r.returncode == 2:
         raise RuntimeError("no game window has focus (is WoW in front?)")
     if r.returncode:
@@ -89,6 +91,19 @@ def paste(line, log=print):
         if cur == payload:
             _set_clip(user, old)
     log("pasted a line (%d chars)" % len(line))
+
+
+def letters(line, log=print):
+    """(3.16, bowdy.1337: over Moonlight the PC pasted its own clipboard) Types `line` with real key presses.
+    One the keyboard can't type (another alphabet) is pasted."""
+    import json
+    import cf_backbuttons_core as core
+    if any(ord(c) < 32 for c in line):
+        raise ValueError("control characters in the line")
+    if _keys(_user(), "letters", data=json.dumps(core.letter_choices(line)).encode()) is False:
+        log("this keyboard can't type that line: pasted")
+        return paste(line, log)
+    log("typed a line (%d chars)" % len(line))
 
 
 def slash_key():

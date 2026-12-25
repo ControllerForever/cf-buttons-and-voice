@@ -33,6 +33,7 @@ DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}],
             # (3.10, #cf-voice feedback: the same as the Windows app's talk_style / talk_digits /
             # talk_swaps / talk_translate / talk_wow_only)
             "style": "normal", "digits": True, "marks": True, "swaps": [], "translate": "", "wow_only": False,
+            "letters": False,  # (3.16: typed with real keys, for a streamed PC)
             "commands": True, "own_commands": [],
             "send_commands": False}  # (3.14: voice commands)
 RELEASES = "https://api.github.com/repos/ControllerForever/cf-buttons-and-voice/releases/latest"
@@ -208,7 +209,7 @@ class Service:
                 if kind == "keys":
                     deck_inject.keys(*arg)
                 elif kind == "paste":
-                    deck_inject.paste(arg, self.log)
+                    (deck_inject.letters if self.cfg.get("letters") else deck_inject.paste)(arg, self.log)
                 elif kind == "chat":
                     self.chat(*arg)
                 elif kind == "press":  # (3.14: a WoW key, as cf_commands.split_key gives it)
@@ -225,7 +226,7 @@ class Service:
     # (3.15, lunarwhaler: the game menu came up instead of chat) Nobody can see from here whether chat is
     # open, and Enter closes one that still was. WoW's "/" key opens it or only types a /, and a Backspace
     # takes that away: chat is open for sure. No such key: chat opens only once there are words.
-    late = False
+    late = slashed = False
 
     def slash_works(self):
         import cf_commands
@@ -241,6 +242,8 @@ class Service:
                 self.late = False
                 deck_inject.keys("enter")
                 time.sleep(0.1)
+            elif self.slashed:  # (3.16, rook4958) something may have closed chat while they were talking
+                deck_inject.keys("press:slash", "erase:1")
             return
         if what == "close" and self.late:  # (it never opened)
             self.late = False
@@ -248,7 +251,7 @@ class Service:
         front = deck_inject.wow_in_front()
         sure = front and self.slash_works()
         if what == "open":
-            self.late = front and not sure
+            self.late, self.slashed = front and not sure, sure
             if self.late:
                 return
         if sure:

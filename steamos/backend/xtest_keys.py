@@ -3,6 +3,7 @@
     python3 xtest_keys.py enter|paste|escape [enter|paste|escape ...]
     python3 xtest_keys.py erase:12 -> 12 Backspaces (3.13)
     python3 xtest_keys.py press:shift+b -> that key (3.14)
+    python3 xtest_keys.py letters -> types the line on stdin with real keys (3.16; exit 4: it can't)
     python3 xtest_keys.py slash   -> exit 0 when the / key needs no Shift (3.15)
     python3 xtest_keys.py focus   -> prints the focused window's class and name (3.10)
 
@@ -11,6 +12,7 @@ no window has focus. Exit 0 = done, 2 = no display / focus, 3 = no XTEST.
 """
 import ctypes
 import ctypes.util
+import json
 import re
 import sys
 import time
@@ -82,7 +84,8 @@ def slash_plain():
     return 0 if code and x11.XKeycodeToKeysym(dpy, code, 0) == 0x2F else 1
 
 
-def main(actions):
+def main(actions, line=None):
+    """line: [[ways to type a letter], ...] (core.letter_choices), typed after the actions."""
     x11 = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
     try:
         xt = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
@@ -139,12 +142,49 @@ def main(actions):
                 key(act, False)
             x11.XSync(dpy, 0)
             time.sleep(0.05)
-        return 0
+        return letters(x11, xt, dpy, line) if line else 0
     finally:
         x11.XCloseDisplay(dpy)
 
 
+def letters(x11, xt, dpy, line):
+    """Every letter with its own key press, which a streaming app (Moonlight) passes on."""
+    x11.XKeycodeToKeysym.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_int]
+    x11.XKeycodeToKeysym.restype = ctypes.c_ulong
+    x11.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7
+
+    def key_of(ch):
+        sym = ord(ch) if ord(ch) < 0x100 else 0x01000000 + ord(ch)
+        code = x11.XKeysymToKeycode(dpy, sym)
+        for shift in (0, 1):
+            if code and x11.XKeycodeToKeysym(dpy, code, shift) == sym:
+                return code, shift
+        return None
+
+    keys = []
+    for ways in line:
+        got = next((k for k in ([key_of(c) for c in w] for w in ways) if all(k)), None)
+        if got is None:
+            return 4
+        keys += zip(got, next(w for w in ways if all(key_of(c) for c in w)))
+    w, n, mask = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_uint()
+    x11.XQueryPointer(dpy, x11.XDefaultRootWindow(dpy), *[ctypes.byref(v) for v in (w, w, n, n, n, n, mask)])
+    caps = mask.value & 2
+    shift_key = x11.XKeysymToKeycode(dpy, KEYSYMS["shift"])
+    for (code, shift), ch in keys:
+        shift ^= bool(caps and ch.isalpha())
+        for down in (1, 0):
+            for k in ([shift_key] if shift else []) + [code] if down else [code] + ([shift_key] if shift else []):
+                xt.XTestFakeKeyEvent(dpy, k, down, 0)
+            x11.XFlush(dpy)
+            time.sleep(0.003)
+    x11.XSync(dpy, 0)
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["letters"]:
+        sys.exit(main([], json.loads(sys.stdin.read())))
     if sys.argv[1:2] == ["slash"]:
         sys.exit(slash_plain())
     if sys.argv[1:2] == ["focus"]:

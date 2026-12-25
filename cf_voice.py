@@ -737,9 +737,12 @@ class Voice:
         def wait():
             end = time.time() + TAIL
             time.sleep(TAIL_MIN)
-            while self.ending is ending and time.time() < end and not gone_quiet(list(self.chunks), self.rate):
-                time.sleep(0.03)
-            self._finish(ending)
+            try:
+                while self.ending is ending and time.time() < end and not gone_quiet(list(self.chunks), self.rate):
+                    time.sleep(0.03)
+            except Exception as err:
+                core.note("listening for the end: %r" % (err,))
+            self._finish(ending)  # (always: or the words never come)
 
         threading.Thread(target=wait, daemon=True).start()
 
@@ -766,8 +769,12 @@ class Voice:
             self.held = False
             if not self.always:
                 self._close()
-            audio = np.concatenate(self.chunks) if self.chunks else np.zeros(0, dtype=np.float32)
-            audio = to_rate(audio, self.rate)
+            try:
+                audio = np.concatenate(self.chunks) if self.chunks else np.zeros(0, dtype=np.float32)
+                audio = to_rate(audio, self.rate)
+            except Exception as err:
+                core.note("the recording couldn't be read: %r" % (err,))
+                audio = np.zeros(0, dtype=np.float32)
             self.chunks = []
         if held < SHORTEST or audio.size < RATE * SHORTEST:
             why = "held %.2f s, %.2f s of audio (rate %d, always=%s): too short or no audio" % (held, audio.size / float(RATE), self.rate, self.always)

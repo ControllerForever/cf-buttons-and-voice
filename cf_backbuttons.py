@@ -385,6 +385,10 @@ class Pads(threading.Thread):
         self.send("ERASE", 1)
         return True
 
+    def start_chat(self):
+        """(the button went down) No "/" key here: chat opens once there are words."""
+        self.late = not self.open_chat()
+
     def close_chat(self, letters=0):
         """(3.15) Chat is closed after this, and never the game menu: opened first if it wasn't. `letters`:
         that many are deleted, since Escape only empties the box in one of WoW's chat styles."""
@@ -410,8 +414,9 @@ class Pads(threading.Thread):
         line = cf_commands.addon_line(what, wow_accounts(config))
         if line:  # (Controller Forever's own window: its command, sent at once)
             core.note("voice command %s: %s" % (name, line))
-            self.late_chat()
-            self.send("TYPE", (line, True, False))
+            if chat_open:
+                self.chat_for_words()
+            self.type_line(config, line, True)
             self.after_sending(config)
             cf_voice.beep("done", config.get("talk_volume", "normal"))
             self.out.put(("overlay", "(%s)" % name))
@@ -428,12 +433,19 @@ class Pads(threading.Thread):
         cf_voice.beep("done", config.get("talk_volume", "normal"))
         self.out.put(("overlay", "(%s)" % name))
 
-    def late_chat(self):
-        """(3.15) No "/" key: chat opens now that there are words."""
+    def chat_for_words(self):
+        """Words go in now. (3.15) No "/" key: chat opens here. (3.16, rook4958: the words never got to chat)
+        With one, chat is opened again in case something closed it while they were talking."""
         if self.late:
             self.late = False
             self.send("ENTER", None)
             time.sleep(0.15)
+        else:
+            self.open_chat()
+
+    def type_line(self, config, line, enter):
+        """Pasted, or (3.16) typed with real keys for a PC that is streamed."""
+        self.send("TYPE_LETTERS" if config.get("talk_letters") else "TYPE", (line, enter, False))
 
     def after_sending(self, config):
         """Close chat after sending: safe with every chat style."""
@@ -473,9 +485,7 @@ class Pads(threading.Thread):
                 if open_chat and not wow_in_front():
                     self.send("ENTER", None)
                 elif open_chat:
-                    self.late = not slash_works(config)
-                    if not self.late:  # (on its own: it waits for WoW, and the controller shouldn't)
-                        self.chat_work(self.open_chat)
+                    self.chat_work(self.start_chat)  # (on its own: it waits for WoW, and the controller shouldn't)
                 cf_voice.beep("start", config.get("talk_volume", "normal"))
                 self.out.put(("talk", "Listening... (%s)" % core.CHANNEL_LABEL.get(channel, channel)))
             return
@@ -516,11 +526,16 @@ class Pads(threading.Thread):
                 now = bool(command and config.get("talk_send_commands", False))
                 send_it = now or config.get("talk_send", False)
                 if open_chat:
-                    self.late_chat()
+                    self.chat_for_words()
+                if walled():
+                    core.note("WoW runs as administrator and this app doesn't: Windows keeps the words out")
+                    self.type_line(config, line, send_it)
+                    self.out.put(("overlay", WALLED))
+                    return
                 grace = config.get("talk_grace", 2) if send_it and not now else 0
                 if grace and grace > 0:
                     # the words go in now; Enter after the grace, unless a tap cancels
-                    self.send("TYPE", (line, False, False))
+                    self.type_line(config, line, False)
                     self.out.put(("overlay", "%s   (sending in %g s - tap or B to cancel)" % (line, grace)))
 
                     def go():
@@ -536,7 +551,7 @@ class Pads(threading.Thread):
                     self.pending_send = timer
                     timer.start()
                     return
-                self.send("TYPE", (line, send_it, False))
+                self.type_line(config, line, send_it)
                 if send_it:
                     self.after_sending(config)
                 waits = open_chat and not send_it
@@ -566,8 +581,12 @@ TROLL_SWAPS = ["the = da", "them = dem", "they = dey", "this = dis", "that = dat
                "are = r", "going to = gonna", "want to = wanna", "my = me", "yes = yarr", "hello = oi"]
 
 
+WALLED = ("(WoW runs as administrator, so Windows keeps my words out. Close CF Voice, right-click it "
+          "and pick Run as administrator)")
+
+
 def _front_process():
-    """(exe name, window title) of the window in front (Windows only)."""
+    """(exe with its folder, window title) of the window in front (Windows only)."""
     try:
         import ctypes
         from ctypes import wintypes
@@ -585,7 +604,7 @@ def _front_process():
             buf = ctypes.create_unicode_buffer(520)
             size = wintypes.DWORD(520)
             if kernel32.QueryFullProcessImageNameW(ctypes.c_void_p(h), 0, buf, ctypes.byref(size)):
-                exe = os.path.basename(buf.value)
+                exe = buf.value
             kernel32.CloseHandle(ctypes.c_void_p(h))
         return exe, title.value
     except Exception:
@@ -595,17 +614,61 @@ def _front_process():
 def wow_in_front():
     """WoW (Wow.exe, WowClassic.exe ...) is the window in front."""
     exe, title = _front_process()
-    return core.is_wow_window(exe, title)
+    ours = core.is_wow_window(os.path.basename(exe), title)
+    if ours and exe:
+        _RUNNING["wow"] = os.path.dirname(exe)
+    return ours
 
 
-_ACCOUNTS = {}
+def walled():
+    """(3.16) WoW is in front and runs as administrator while this app doesn't: Windows drops our keys and
+    says nothing about it."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        if not wow_in_front() or ctypes.windll.shell32.IsUserAnAdmin():
+            return False
+        user32, kernel32, advapi32 = (ctypes.WinDLL(n, use_last_error=True) for n in ("user32", "kernel32", "advapi32"))
+        user32.GetForegroundWindow.restype = kernel32.OpenProcess.restype = ctypes.c_void_p
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(user32.GetForegroundWindow()), ctypes.byref(pid))
+        return elevated(kernel32, advapi32, pid.value)
+    except Exception:
+        return False
+
+
+def elevated(kernel32, advapi32, pid):
+    """That program runs as administrator (or Windows won't say: it doesn't let us near those)."""
+    import ctypes
+    from ctypes import wintypes
+    denied = 5
+    h = kernel32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return ctypes.get_last_error() == denied
+    token = ctypes.c_void_p()
+    try:
+        if not advapi32.OpenProcessToken(ctypes.c_void_p(h), 8, ctypes.byref(token)):
+            return ctypes.get_last_error() == denied
+        on, size = wintypes.DWORD(), wintypes.DWORD()
+        advapi32.GetTokenInformation(token, 20, ctypes.byref(on), 4, ctypes.byref(size))  # (20: TokenElevation)
+        return bool(on.value)
+    finally:
+        if token.value:
+            kernel32.CloseHandle(token)
+        kernel32.CloseHandle(ctypes.c_void_p(h))
+
+
+_ACCOUNTS, _RUNNING = {}, {}
 
 
 def wow_accounts(config):
-    """(3.14) WoW Forever's WTF/Account folder."""
+    """(3.14) WoW Forever's WTF/Account folder: the one of the WoW that runs. (3.16) Looking all over the PC
+    can take seconds (a network drive that is off) and came back at every press when nothing was found."""
     import cf_sync
+    if _RUNNING.get("wow"):
+        return cf_sync.accounts_dir(_RUNNING["wow"])
     wow = config.get("sync_wow") or ""
-    if not _ACCOUNTS.get(wow):  # (looking for WoW takes a moment: once)
+    if wow not in _ACCOUNTS:
         _ACCOUNTS[wow] = cf_sync.accounts_dir(wow or cf_sync.find_wow())
     return _ACCOUNTS[wow]
 
@@ -626,7 +689,7 @@ def slash_works(config):
 
 def front_title():
     exe, title = _front_process()
-    return "%s - %s" % (exe or "?", title or "?")
+    return "%s - %s" % (os.path.basename(exe) or "?", title or "?")
 
 
 def list_controllers():
@@ -1212,6 +1275,7 @@ def main_window():
     always_var = tk.BooleanVar(value=config.get("talk_always", False))
     overlay_var = tk.BooleanVar(value=config.get("talk_overlay", True))
     wowonly_var = tk.BooleanVar(value=config.get("talk_wow_only", False))
+    letters_var = tk.BooleanVar(value=config.get("talk_letters", False))
     digits_var = tk.BooleanVar(value=config.get("talk_digits", True))
     marks_var = tk.BooleanVar(value=config.get("talk_marks", True))
     commands_var = tk.BooleanVar(value=config.get("talk_commands", True))
@@ -1220,7 +1284,7 @@ def main_window():
     def options_changed(*_):
         config["talk_open_chat"], config["talk_send"], config["talk_close"] = bool(open_var.get()), bool(send_var.get()), bool(close_var.get())
         config["talk_wow_only"], config["talk_digits"] = bool(wowonly_var.get()), bool(digits_var.get())
-        config["talk_marks"] = bool(marks_var.get())
+        config["talk_marks"], config["talk_letters"] = bool(marks_var.get()), bool(letters_var.get())
         config["talk_commands"], config["talk_send_commands"] = bool(commands_var.get()), bool(now_var.get())
         config["talk_always"], config["talk_overlay"] = bool(always_var.get()), bool(overlay_var.get())
         save()
@@ -1452,7 +1516,8 @@ def main_window():
     toggles(b, [("Open chat when I press", open_var, None),
                 ("Send when I let go", send_var, "Off: the line waits in chat. Tap your talk button to send it, hold it (or press B) to delete it"),
                 ("Close chat after sending", close_var, "For chat styles that stay open after a line"),
-                ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing")])
+                ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing"),
+                ("Type the letters instead of pasting", letters_var, "For a PC you stream to this one (Moonlight). A little slower")])
     _, right = cf_ui.row(b, C, "Wait before sending", "Tap your talk button or press B in that time and the line is deleted")
     grace_box = ttk.Combobox(right, values=["0 s", "0.25 s", "0.5 s", "0.75 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"], state="readonly", width=7)
     grace_box.set("%g s" % config.get("talk_grace", 2))

@@ -189,7 +189,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.15.2"
+VERSION = "3.16"
 
 
 class WaitingLine:
@@ -260,6 +260,32 @@ def slash_code(user32):
     except Exception:
         return None
     return got if 0 < got < 0x100 else None
+
+
+PLAIN_LETTERS = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...",
+                 "\u00a0": " ", "\u00df": "ss", "\u00f8": "o", "\u00d8": "O", "\u00e6": "ae", "\u00c6": "AE", "\u0153": "oe"}
+
+
+def letter_choices(line):
+    """(pure, 3.16) Each letter as it may be typed with real keys: itself, or without its accent when this
+    keyboard has no key for it."""
+    import unicodedata
+    out = []
+    for ch in line:
+        plain = PLAIN_LETTERS.get(ch) or "".join(c for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c))
+        out.append([ch] + ([plain] if plain and plain != ch and plain.isascii() else []))
+    return out
+
+
+def letters_to_type(line, can):
+    """(pure, 3.16) The line in letters can(letter) has a key for, or None: it can't be typed (another alphabet)."""
+    out = []
+    for ways in letter_choices(line):
+        got = next((w for w in ways if all(can(c) for c in w)), None)
+        if got is None:
+            return None
+        out.append(got)
+    return "".join(out)
 
 
 def erase_count(line):
@@ -736,6 +762,7 @@ def load_config(path=None):
             "talk_own_commands": _clean_commands(data.get("talk_own_commands")),
             "talk_translate": data.get("talk_translate") if data.get("talk_translate") in LANGUAGE_NAME else None,
             "talk_wow_only": data.get("talk_wow_only") is True,
+            "talk_letters": data.get("talk_letters") is True,  # (3.16: typed with real keys, for a streamed PC)
             # (3.13) mute in Discord while listening, and the key its Push to Mute listens to
             "talk_hush": data.get("talk_hush") is True,
             "talk_hush_key": data.get("talk_hush_key") if data.get("talk_hush_key") in KEYS else None,
@@ -1080,6 +1107,54 @@ def windows_sender():
         if enter_after:
             tap(0x0D, 0x1C)
 
+    def letter_key(ch, layout):
+        """(3.16) (key, shift state, dead) that types ch on this keyboard, or None."""
+        got = user32.VkKeyScanExW(ch, layout)
+        if got == -1 or not 32 <= ord(ch) < 0x10000 or got >> 8 & 0xFF not in (0, 1, 6):  # (6: AltGr)
+            return None
+        vk, state = got & 0xFF, got >> 8 & 0xFF
+        keys = (ctypes.c_ubyte * 256)()
+        for bit, code in ((1, 0x10), (2, 0x11), (4, 0x12)):
+            keys[code] = 0x80 if state & bit else 0
+        buf = ctypes.create_unicode_buffer(8)
+        # (4: leaves the keyboard as it is; below 0: a dead key, like ' on a US International one)
+        return vk, state, user32.ToUnicodeEx(vk, user32.MapVirtualKeyW(vk, 0), keys, buf, 8, 4, layout) < 0
+
+    def letters(text, enter_after=False, close_after=False):
+        """(3.16, bowdy.1337: a streamed PC pasted its own clipboard) Types the line with real key presses, which
+        Moonlight and the like pass on. One the keyboard can't type (another alphabet) is pasted."""
+        import time
+        user32.GetKeyboardLayout.restype = ctypes.c_void_p
+        user32.VkKeyScanExW.restype, user32.VkKeyScanExW.argtypes = ctypes.c_short, [ctypes.c_wchar, ctypes.c_void_p]
+        user32.ToUnicodeEx.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int,
+                                       wintypes.UINT, ctypes.c_void_p]
+        thread = user32.GetWindowThreadProcessId(ctypes.c_void_p(user32.GetForegroundWindow()), None)
+        layout = ctypes.c_void_p(user32.GetKeyboardLayout(thread))
+        line = letters_to_type(text, lambda c: letter_key(c, layout) is not None)
+        if line is None:
+            note("this keyboard can't type that line: pasted")
+            return paste(text, enter_after, close_after)
+        caps = user32.GetKeyState(0x14) & 1
+        for ch in line:
+            vk, state, dead = letter_key(ch, layout)
+            if caps and ch.isalpha() and state in (0, 1):
+                state ^= 1
+            mods = [(0x10, 0)] if state == 1 else [(0xA5, 1)] if state == 6 else []  # (Shift / the right Alt)
+            keys = mods + [(vk, 0)]
+            items = [(k, x) for k, x in keys] + [(k, x | KEYEVENTF_KEYUP) for k, x in reversed(keys)]
+            if dead:
+                items += [(0x20, 0), (0x20, KEYEVENTF_KEYUP)]
+            arr = (INPUT * len(items))()
+            for inp, (k, flags) in zip(arr, items):
+                inp.type = 1
+                inp.u.ki = KEYBDINPUT(wVk=k, wScan=user32.MapVirtualKeyW(k, 0), dwFlags=flags, time=0, dwExtraInfo=OUR_KEYS)
+            sent("letter", len(items), user32.SendInput(len(items), arr, ctypes.sizeof(INPUT)))
+            time.sleep(0.005)  # (a stream sends them on one by one)
+        note("typed %d letters into: %s" % (len(line), foreground()))
+        if enter_after:
+            time.sleep(0.12)
+            tap(0x0D, 0x1C)
+
     def tap(vk, scan):
         for flags in (0, KEYEVENTF_KEYUP):
             inp = INPUT(type=1)
@@ -1095,7 +1170,11 @@ def windows_sender():
                 note("paste failed: %r - typing the letters instead" % (err,))
                 return typing(down[0], down[1] if len(down) > 1 else False)
         if key == "TYPE_LETTERS":
-            return typing(*down)
+            try:
+                return letters(*down)
+            except Exception as err:
+                note("typing the letters failed: %r - pasted" % (err,))
+                return paste(*down)
         if key == "ERASE":  # (that many Backspaces in one go)
             items = []
             for flags in (0, KEYEVENTF_KEYUP) * down:

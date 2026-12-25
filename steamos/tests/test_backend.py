@@ -457,7 +457,8 @@ class VoiceCommands314(unittest.TestCase):
         return pressed
 
     def test_chat_closes_for_sure(self):
-        self.assertEqual(self.chat(True, ("open",), ("words",)), ["press:slash", "erase:1"])
+        self.assertEqual(self.chat(True, ("open",), ("words",)), ["press:slash", "erase:1"] * 2, "(3.16) opened again: something may have closed it")
+        self.assertEqual(self.chat(True, ("open",), ("words",), front=False), ["enter"])
         self.assertEqual(self.chat(True, ("close",)), ["press:slash", "erase:1", "escape"])
         self.assertEqual(self.chat(True, ("close", 9)), ["press:slash", "erase:10", "escape"])
         self.assertEqual(self.chat(False, ("open",), ("close",)), [], "nothing heard, no / key: nothing pressed")
