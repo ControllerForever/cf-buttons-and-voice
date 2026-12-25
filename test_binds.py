@@ -894,7 +894,7 @@ class ShortWords3151(unittest.TestCase):
             model=types.SimpleNamespace(fit=lambda names, within: v.asked.append((names, within)) or fits))
         v.model.recognize = lambda audio, *a: v.model.sizes.append(audio.size / 16000.0) or raw
         v.stream = types.SimpleNamespace(stop=lambda: None, close=lambda: None)
-        v.may_be_mark = lambda text: c.may_be_mark({}, text)
+        v.meant = lambda text: c.meant({}, text)
         import cf_backbuttons_core as c
         return v
 
@@ -936,26 +936,34 @@ class ShortWords3151(unittest.TestCase):
             time.sleep(0.6)
             self.assertEqual((typed, v.held), (["Skull."], True))
 
-    def test_only_when_a_mark_may_be_meant(self):
+    def test_only_when_a_command_may_be_meant(self):
         import numpy as np
+        import cf_backbuttons_core as c
+        import cf_commands
         short, long = np.full(16000, 0.5, np.float32), np.full(48000, 0.5, np.float32)
         v = self.voice()
-        self.assertEqual(v.mark_meant(v.model, short, "Smash!"), "Skull.")
-        self.assertEqual((v.asked[0][0]["skull"], v.asked[0][1]), (("Skull.", "Mark skull."), 3.4))
-        for raw, within in (("Let's go.", 10), ("Mark.", 12), ("Mark, what's the deal?", 10), ("Let's go now", 3.4)):
-            v.mark_meant(v.model, short, raw)
-            self.assertEqual(v.asked[-1][1], within, raw)
+        self.assertEqual(v.command_meant(v.model, short, "Smash!"), "Skull.")
+        ways, within = v.asked[0]
+        self.assertEqual((ways["skull"], ways["bags"], ways["go AFK"]), (("Skull.", "Mark skull."), ("Bags.", "Open bags."), ("Go AFK.",)))
+        for what in ways:  # (whatever it answers is a command)
+            self.assertIsNotNone(cf_commands.find(what), what)
+        for raw, limits in (("Smash!", (3.4, 3.4, 2.4, 1.5)), ("Let's go.", (10, 4.8, 4.8, 4.8)), ("Mark.", (12, 3.4, 2.4, 1.5)),
+                            ("What's the max?", (8, 8, 8, 8)), ("Moo cow", (4.8, 4.8, 4.8, 4.8))):
+            v.command_meant(v.model, short, raw)
+            self.assertEqual(tuple(v.asked[-1][1][k] for k in ("skull", "bags", "trade", "hug")), limits, raw)
         held = np.zeros(80000, np.float32)  # (held for 5 s, one word said)
         held[30000:42000] = 0.5
-        self.assertEqual(v.mark_meant(v.model, held, "Let's go."), "Skull.")
+        self.assertEqual(v.command_meant(v.model, held, "Let's go."), "Skull.")
         for engine, audio, raw in (("moonshine", long, "Smash!"), ("whisper", short, "Smash!"), ("moonshine", short, "Wave."),
-                                   ("moonshine", short, "")):
+                                   ("moonshine", short, ""), ("moonshine", short, "Say bags."), ("moonshine", short, "Party, ready check"),
+                                   ("moonshine", short, "Cancel."), ("moonshine", short, "Hello, cancel.")):
             v = self.voice(engine)
-            self.assertIsNone(v.mark_meant(v.model, audio, raw), raw)
-        import cf_backbuttons_core as c
-        self.assertFalse(c.may_be_mark({"talk_commands": False}, "Smash!"))
-        self.assertFalse(c.may_be_mark({"talk_language": "de"}, "Smash!"))
-        self.assertFalse(c.may_be_mark({"talk_own_commands": ["smash = /cast Smash"]}, "Smash!"))
+            self.assertIsNone(v.command_meant(v.model, audio, raw), raw)
+        self.assertIsNone(c.meant({"talk_commands": False}, "Smash!"))
+        self.assertIsNone(c.meant({"talk_language": "de"}, "Smash!"))
+        own = {"talk_own_commands": ["smash = /cast Smash", "mount up = /cast Pinto"]}
+        self.assertIsNone(c.meant(own, "Smash!"))
+        self.assertEqual(c.meant(own, "Mountain")[0]["mount up"], ("Mount up.",))
 
 
 class VoiceCommands314(unittest.TestCase):
@@ -975,7 +983,7 @@ class VoiceCommands314(unittest.TestCase):
 
     def test_windows(self):
         for said, what in (("Bags.", "OPENALLBAGS"), ("Open bags", "OPENALLBAGS"), ("open my bags", "OPENALLBAGS"), ("Close the map.", "TOGGLEWORLDMAP"),
-                           ("Quest log", "TOGGLEQUESTLOG"), ("Spellbook.", "CFSPELLBOOK"), ("Open my spell book", "CFSPELLBOOK"),
+                           ("Quest log", "TOGGLEQUESTLOG"), ("Quest Vlog.", "TOGGLEQUESTLOG"), ("Spellbook.", "CFSPELLBOOK"), ("Open my spell book", "CFSPELLBOOK"),
                            ("Blizzard spellbook", "TOGGLESPELLBOOK"), ("Close all.", "TOGGLEGAMEMENU"), ("Close everything", "TOGGLEGAMEMENU"),
                            ("Guild", "TOGGLEGUILDTAB")):
             self.assertEqual(self.f(said)[:2], ("window", what), said)

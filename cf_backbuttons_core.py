@@ -189,7 +189,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.15.1"
+VERSION = "3.15.2"
 
 
 class WaitingLine:
@@ -806,10 +806,15 @@ def spoken_command(config, text):
     return cf_commands.find(text, cf_commands.parse_custom(config.get("talk_own_commands") or []), typed_language(config))
 
 
-def may_be_mark(config, text):
-    """(pure, 3.15.1) What was heard is no command: one mark's name may have been meant (English commands only)."""
-    return (bool(text) and config.get("talk_commands", True) and typed_language(config) in (None, "", "en")
-            and spoken_command(config, text) is None)
+def meant(config, text):
+    """(pure, 3.15.1) The commands a short line may have been (cf_commands.meant), or None: it is one already,
+    commands are off, another language, "cancel", or a channel was said first ("say bags")."""
+    import cf_commands
+    if (not text or not config.get("talk_commands", True) or typed_language(config) not in (None, "", "en")
+            or spoken_command(config, text) or route_text(text) is None
+            or cf_commands.plain(text).split()[:1] and cf_commands.plain(text).split()[0] in VOICE_CHANNELS):
+        return None
+    return cf_commands.meant(text, cf_commands.parse_custom(config.get("talk_own_commands") or []))
 
 
 def _clean_swaps(swaps):

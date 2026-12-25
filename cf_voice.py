@@ -77,7 +77,7 @@ def heard_line(raw, text, seconds, engine=None, wow_words=None, last=None, dropp
             parts.append("lp=%.2f" % last["logprob"])
     parts.append("raw=%r" % (raw,))
     if last.get("heard_as") is not None:
-        parts.append("before=%r (a mark fits the sound)" % last["heard_as"])
+        parts.append("before=%r (a command fits the sound)" % last["heard_as"])
     parts.append("typed=%r" % (text,))
     if last.get("retry"):
         parts.append("retry=%s without_prompt=%r kept=%s" % (last["retry"], last.get("without_prompt"), last.get("kept")))
@@ -571,7 +571,7 @@ class Voice:
         self.stream = None       # the open microphone stream
         self.held = False        # a talk button held: chunks are kept
         self.ending = None       # (3.15.1) let go, but the word may not be out yet
-        self.may_be_mark = None  # (3.15.1) text -> True: not a command, but one mark may have been meant
+        self.meant = None        # (3.15.1) text -> the commands it may have been (core.meant), or None
         self.always = False      # the stream stays open between presses
         self.chunks = []
         self.preroll = collections.deque()
@@ -743,18 +743,16 @@ class Voice:
 
         threading.Thread(target=wait, daemon=True).start()
 
-    def mark_meant(self, engine, audio, raw):
-        """(3.15.1) A short line that is no command, but sounds like one mark's name: that name."""
-        if self.may_be_mark is None or getattr(engine, "kind", "") != "moonshine" or spoken_seconds(audio) > SHORT_LINE:
+    def command_meant(self, engine, audio, raw):
+        """(3.15.1) A short line that is no command, but sounds like one: that command's words."""
+        if self.meant is None or getattr(engine, "kind", "") != "moonshine" or spoken_seconds(audio) > SHORT_LINE:
             return None
         try:
-            if not self.may_be_mark(raw):
-                return None
-            import cf_commands
-            name = engine.model.fit(cf_commands.mark_ways(), cf_commands.mark_within(raw))
-            return name and name.capitalize() + "."
+            asked = self.meant(raw)
+            name = asked and engine.model.fit(*asked)
+            return name[:1].upper() + name[1:] + "." if name else None
         except Exception as err:
-            core.note("mark check: %r" % (err,))
+            core.note("command check: %r" % (err,))
             return None
 
     def _finish(self, ending):
@@ -793,9 +791,9 @@ class Voice:
                 prompt, hotwords = engine.prompt(wow_words, custom)
                 raw = engine.recognize(audio, prompt, hotwords)
                 last = dict(getattr(engine, "last", {}) or {})
-                mark = self.mark_meant(engine, audio, raw)
-                if mark:
-                    last["heard_as"], raw = raw, mark
+                command = self.command_meant(engine, audio, raw)
+                if command:
+                    last["heard_as"], raw = raw, command
                 text, why = finish_why(raw, prompt, hotwords, wow_words, custom, getattr(engine, "out_lang", getattr(engine, "lang", "en")))
             except Exception as err:
                 self.status("Couldn't turn that into text: %s" % err)

@@ -154,21 +154,21 @@ class WholeLine:
         self.heard = first and (first, sure)
         return self.tok.decode(out, skip_special_tokens=True).strip()
 
-    def fit(self, meant, within=3.4, lead=1.0):
-        """(3.15.1) meant = {name: (ways to say it)}. Which name the last line may have been: one word alone tells the model
+    def fit(self, meant, within, lead=1.0):
+        """(3.15.1) meant = {name: (ways to say it)}, within = {name: limit}. Which name the last line may have been: one word alone tells the model
         little, and it wrote "Smash" or "Sculpt" for "Skull". The best one, when it fits the sound nearly
         as well as what was written (within) and clearly better than the next (lead); or None.
         (measured 12-24: marks 256 of 270 instead of 213, whole chat words 0 of 152 taken)"""
         if not self.heard:
             return None
         (odds, ks, vs, kx, vx), sure = self.heard
-        steps, scores = {(): (odds, ks, vs)}, {}
+        steps, scores, far = {(): (odds, ks, vs)}, {}, sure - max(within.values()) - lead
         for name, phrase in [(name, p) for name, ways in meant.items() for p in ways]:
             score, before = 0.0, ()
             for token in self.tok.encode(phrase, add_special_tokens=False).ids + [self.eos]:
                 odds, ks, vs = steps[before]
                 score += float(odds[token])
-                if token == self.eos or score < sure - within - lead:  # (can't win or come close any more)
+                if token == self.eos or score < far:  # (can't win or come close any more)
                     break
                 before += (token,)
                 if before not in steps:
@@ -177,4 +177,4 @@ class WholeLine:
                     steps[before] = (_log_softmax(logits[0, -1]), ks, vs)
             scores[name] = max(score, scores.get(name, -1e9))
         best, near = (sorted(((s, n) for n, s in scores.items()), reverse=True) + [(-1e9, None)])[:2]
-        return best[1] if best[0] >= sure - within and best[0] - near[0] >= lead else None
+        return best[1] if best[1] is not None and best[0] >= sure - within[best[1]] and best[0] - near[0] >= lead else None

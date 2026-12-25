@@ -90,7 +90,7 @@ WINDOWS = {
     "close all": CLOSE, "close it all": CLOSE, "close everything": CLOSE, "close all windows": CLOSE, "close windows": CLOSE,
     "close the windows": CLOSE, "close window": CLOSE, "close the window": CLOSE,
     "talents": TALENTS, "talent tree": TALENTS,
-    "quest log": QUESTS, "quests": QUESTS, "quest book": QUESTS,
+    "quest log": QUESTS, "quest vlog": QUESTS, "quests": QUESTS, "quest book": QUESTS,
     "friends": FRIENDS, "friends list": FRIENDS, "friend list": FRIENDS, "social": FRIENDS,
     "guild": GUILD, "guild window": GUILD, "guild list": GUILD,
     "screenshot": SHOT, "take a screenshot": SHOT, "take screenshot": SHOT, "screen shot": SHOT,
@@ -199,21 +199,31 @@ def find(text, custom=(), lang="en"):
     return None
 
 
-def mark_ways():
-    """(pure, 3.15.1) {"skull": ("Skull.", "Mark skull."), ...}: what the engine is asked about a short line."""
-    return {name: (name.capitalize() + ".", "Mark " + name + ".") for name in MARKS}
+# what the engine is asked about a short line (3.15.1 the marks, 3.15.2 every command)
+ASKED = ("bags", "open bags", "map", "character", "spellbook", "close all", "talents", "quest log", "friends", "guild",
+         "screenshot", "invite", "trade", "inspect", "follow", "duel", "ready check", "roll", "dismount", "go AFK",
+         "do not disturb", "time played", "reload UI", "clear mark")
 
 
-def mark_within(text):
-    """(pure, 3.15.1) How much worse than the words heard a mark may fit the sound. Measured 12-24: a real
-    "let's go" is 15 or more away from every mark, "skull" heard as "Let's go" 3 to 9; "mark my words" 13.9
-    or more, a mark behind "mark" at most 10. "Mark" alone isn't chat: the name got lost."""
+def meant(text, custom=()):
+    """(pure) A short line that is no command by its words: ({what: (ways to say it)}, {what: how much worse
+    than the words heard it may fit the sound}). What = the words find() knows.
+    Measured 12-24 with two voices, normal and low: 82 commands and the marks against 219 things players
+    say in chat. Every command but the emotes was found; emotes sound like too many words (hat / pat,
+    late / wave), so they must fit nearly as well. Real chat of two words is 5 or more away, of three or more
+    words 9; a real "let's go" is 15 from every mark ("skull" heard as "Let's go": 3 to 9)."""
     said = plain(text)
-    if said == "mark":
-        return 12.0
-    if said in ("let's go", "lets go") or said.startswith("mark"):
-        return 10.0
-    return 3.4
+    words = len(set(said.split()))
+    some = 8.0 if words > 2 else 4.8 if words == 2 else 0.0
+    mark = 12.0 if said == "mark" else 10.0 if said in ("let's go", "lets go") or said.startswith("mark") else 3.4
+    ways, within = {}, {}
+    for phrases, limit in ((ASKED[:11], 3.4), (ASKED[11:], 2.4), (sorted(BARE_EMOTES), 1.5), ([own for own, _ in custom], 2.4)):
+        for phrase in phrases:
+            ways[phrase], within[phrase] = (phrase[:1].upper() + phrase[1:] + ".",), max(limit, some)
+    for name in MARKS:
+        ways[name], within[name] = (name.capitalize() + ".", "Mark " + name + "."), max(mark, some)
+    ways["bags"] += ways.pop("open bags")
+    return ways, within
 
 
 def _digits(said):

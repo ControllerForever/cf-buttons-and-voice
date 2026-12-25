@@ -549,7 +549,7 @@ class Pads(threading.Thread):
                     self.close_chat()
                 self.out.put(("overlay", "(nothing)" if not text else "(cancelled)"))
 
-        self.voice.may_be_mark = lambda text: core.may_be_mark(config, text)
+        self.voice.meant = lambda text: core.meant(config, text)
         self.voice.stop(type_text)
 
     def device_list(self):
