@@ -176,6 +176,9 @@ def find(text, custom=(), lang="en"):
     m = (re.match(r"(?:mark|marks|mark's|marked|marc)(?: (?:of|a|the|as|with))? (\w+)$", said)
          or re.match(r"(\w+) (?:mark|marks|marc)$", said))
     mark = m and MARKS.get(MARK_HEARD.get(m.group(1), m.group(1)))
+    if not mark:  # (3.15.1: "mark" in a low voice; only before a mark's own name: "smart man" is chat)
+        m = re.match(r"(?:arc|park|bark|lark|hard|ward|fork|smart) (\w+)$", said)
+        mark = m and MARKS.get(m.group(1))
     if mark:
         return "line", "/tm %d" % mark
     m = re.match(r"roll (?:a )?(\d{1,6})$", _digits(said.replace("a hundred", "100")))
@@ -194,6 +197,23 @@ def find(text, custom=(), lang="en"):
     if window in WINDOWS:
         return "window", WINDOWS[window], WINDOW_NAME[WINDOWS[window]]
     return None
+
+
+def mark_ways():
+    """(pure, 3.15.1) {"skull": ("Skull.", "Mark skull."), ...}: what the engine is asked about a short line."""
+    return {name: (name.capitalize() + ".", "Mark " + name + ".") for name in MARKS}
+
+
+def mark_within(text):
+    """(pure, 3.15.1) How much worse than the words heard a mark may fit the sound. Measured 12-24: a real
+    "let's go" is 15 or more away from every mark, "skull" heard as "Let's go" 3 to 9; "mark my words" 13.9
+    or more, a mark behind "mark" at most 10. "Mark" alone isn't chat: the name got lost."""
+    said = plain(text)
+    if said == "mark":
+        return 12.0
+    if said in ("let's go", "lets go") or said.startswith("mark"):
+        return 10.0
+    return 3.4
 
 
 def _digits(said):

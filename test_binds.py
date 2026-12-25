@@ -871,11 +871,11 @@ class ChatAlwaysCloses315(unittest.TestCase):
         for n, name in enumerate(("Star", "circle", "Diamond.", "triangle", "Moon!", "square", "Cross", "Skull."), 1):
             self.assertEqual(c.find(name), ("line", "/tm %d" % n), name)
         self.assertEqual(c.find("X."), ("line", "/tm 7"))
-        for said, n in (("Skull. Skull. Skull.", 8), ("Moon Moon", 5), ("Sko", 8), ("Starry.", 1), ("Sculpt.", 8), ("Scalp.", 8), ("Dry angle.", 4), ("Mark man", 5), ("Mark axe.", 7)):  # (heard by the engines)
+        for said, n in (("Skull. Skull. Skull.", 8), ("Moon Moon", 5), ("Sko", 8), ("Starry.", 1), ("Sculpt.", 8), ("Scalp.", 8), ("Dry angle.", 4), ("Mark man", 5), ("Mark axe.", 7), ("Arc Skull.", 8), ("Hard Cross.", 7)):  # (heard by the engines)
             self.assertEqual(c.find(said), ("line", "/tm %d" % n), said)
         self.assertEqual(c.find("go go", [("go go", "/cast Dash")]), ("line", "/cast Dash"))
         self.assertIsNone(c.find("no no"))
-        for said in ("party skull", "say moon", "kill skull first", "skull is next", "goal", "school", "full moon", "Man.", "Start", "axe", "score", "scalp him"):
+        for said in ("party skull", "say moon", "kill skull first", "skull is next", "goal", "school", "full moon", "Man.", "Start", "axe", "score", "scalp him", "dark moon", "hard one", "park", "smart man", "hard start"):
             self.assertIsNone(c.find(said), said)
         for said in ("mark my words", "question mark", "Mark", "Mark is here", "nice goal"):
             self.assertIsNone(c.find(said), said)
@@ -884,14 +884,14 @@ class ChatAlwaysCloses315(unittest.TestCase):
 class ShortWords3151(unittest.TestCase):
     """3.15.1 (Diail: "skull" by itself came back as Smash, Sculpt...): the end of the word was cut off."""
 
-    def voice(self, kind="moonshine", raw="Smash!", fits="Skull."):
+    def voice(self, kind="moonshine", raw="Smash!", fits="skull"):
         import types
         import cf_voice
         v = cf_voice.Voice(lambda text: None, lambda text, took: None)
         v.asked = []
         v.model = types.SimpleNamespace(
             kind=kind, name="x", lang="en", prompt=lambda *a: (None, None), sizes=[],
-            model=types.SimpleNamespace(fit=lambda names: v.asked.append(names) or fits))
+            model=types.SimpleNamespace(fit=lambda names, within: v.asked.append((names, within)) or fits))
         v.model.recognize = lambda audio, *a: v.model.sizes.append(audio.size / 16000.0) or raw
         v.stream = types.SimpleNamespace(stop=lambda: None, close=lambda: None)
         v.may_be_mark = lambda text: c.may_be_mark({}, text)
@@ -938,10 +938,16 @@ class ShortWords3151(unittest.TestCase):
 
     def test_only_when_a_mark_may_be_meant(self):
         import numpy as np
-        short, long = np.zeros(16000, np.float32), np.zeros(48000, np.float32)
+        short, long = np.full(16000, 0.5, np.float32), np.full(48000, 0.5, np.float32)
         v = self.voice()
         self.assertEqual(v.mark_meant(v.model, short, "Smash!"), "Skull.")
-        self.assertIn("Skull.", v.asked[0])
+        self.assertEqual((v.asked[0][0]["skull"], v.asked[0][1]), (("Skull.", "Mark skull."), 3.4))
+        for raw, within in (("Let's go.", 10), ("Mark.", 12), ("Mark, what's the deal?", 10), ("Let's go now", 3.4)):
+            v.mark_meant(v.model, short, raw)
+            self.assertEqual(v.asked[-1][1], within, raw)
+        held = np.zeros(80000, np.float32)  # (held for 5 s, one word said)
+        held[30000:42000] = 0.5
+        self.assertEqual(v.mark_meant(v.model, held, "Let's go."), "Skull.")
         for engine, audio, raw in (("moonshine", long, "Smash!"), ("whisper", short, "Smash!"), ("moonshine", short, "Wave."),
                                    ("moonshine", short, "")):
             v = self.voice(engine)

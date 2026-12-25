@@ -18,7 +18,7 @@ import cf_backbuttons_core as core
 RATE = 16000
 TAIL = 0.4      # (3.15.1) at most this long after letting go: people let go before the word is out
 TAIL_MIN = 0.15  # (a wireless mic's sound comes in a little late)
-SHORT_LINE = 2.2  # seconds: a line that may be one spoken mark
+SHORT_LINE = 1.8  # seconds of speech: a line that may be one spoken mark
 SHORTEST = 0.3  # seconds: a quicker tap is a slip, nothing is typed
 PREROLL = 0.4   # seconds kept from before the press when always listening
 
@@ -175,6 +175,17 @@ def gone_quiet(chunks, rate):
     frames = audio[audio.size % n:].reshape(-1, n)
     level = np.sqrt((frames ** 2).mean(axis=1))
     return float(level[-6:].max()) < 0.06 * float(level.max())
+
+
+def spoken_seconds(audio):
+    """(pure) From the first loud moment to the last: the button may be held far longer."""
+    import numpy as np
+    n = int(RATE * 0.02)
+    if audio.size < n:
+        return 0.0
+    level = np.sqrt((audio[: audio.size // n * n].reshape(-1, n) ** 2).mean(axis=1))
+    loud = np.nonzero(level > 0.06 * float(level.max()))[0]
+    return (loud[-1] - loud[0] + 1) * 0.02 if loud.size else 0.0
 
 
 def beep(kind, volume="normal"):
@@ -734,13 +745,14 @@ class Voice:
 
     def mark_meant(self, engine, audio, raw):
         """(3.15.1) A short line that is no command, but sounds like one mark's name: that name."""
-        if self.may_be_mark is None or getattr(engine, "kind", "") != "moonshine" or audio.size > RATE * SHORT_LINE:
+        if self.may_be_mark is None or getattr(engine, "kind", "") != "moonshine" or spoken_seconds(audio) > SHORT_LINE:
             return None
         try:
             if not self.may_be_mark(raw):
                 return None
             import cf_commands
-            return engine.model.fit([name.capitalize() + "." for name in cf_commands.MARKS])
+            name = engine.model.fit(cf_commands.mark_ways(), cf_commands.mark_within(raw))
+            return name and name.capitalize() + "."
         except Exception as err:
             core.note("mark check: %r" % (err,))
             return None
