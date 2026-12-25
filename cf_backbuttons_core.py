@@ -806,6 +806,12 @@ def spoken_command(config, text):
     return cf_commands.find(text, cf_commands.parse_custom(config.get("talk_own_commands") or []), typed_language(config))
 
 
+def may_be_mark(config, text):
+    """(pure, 3.15.1) What was heard is no command: one mark's name may have been meant (English commands only)."""
+    return (bool(text) and config.get("talk_commands", True) and typed_language(config) in (None, "", "en")
+            and spoken_command(config, text) is None)
+
+
 def _clean_swaps(swaps):
     """The player's own word swaps from the settings: ["them = dem", ...]."""
     import cf_text

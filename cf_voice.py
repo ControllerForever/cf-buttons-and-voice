@@ -16,6 +16,9 @@ import time
 import cf_backbuttons_core as core
 
 RATE = 16000
+TAIL = 0.4      # (3.15.1) at most this long after letting go: people let go before the word is out
+TAIL_MIN = 0.15  # (a wireless mic's sound comes in a little late)
+SHORT_LINE = 2.2  # seconds: a line that may be one spoken mark
 SHORTEST = 0.3  # seconds: a quicker tap is a slip, nothing is typed
 PREROLL = 0.4   # seconds kept from before the press when always listening
 
@@ -73,6 +76,8 @@ def heard_line(raw, text, seconds, engine=None, wow_words=None, last=None, dropp
         if last.get("logprob") is not None:
             parts.append("lp=%.2f" % last["logprob"])
     parts.append("raw=%r" % (raw,))
+    if last.get("heard_as") is not None:
+        parts.append("before=%r (a mark fits the sound)" % last["heard_as"])
     parts.append("typed=%r" % (text,))
     if last.get("retry"):
         parts.append("retry=%s without_prompt=%r kept=%s" % (last["retry"], last.get("without_prompt"), last.get("kept")))
@@ -158,6 +163,18 @@ def tones(kind, volume="normal", rate=48000):
         fade = np.minimum(1, np.minimum(t, secs - t) / 0.008)
         parts.append((LOUDNESS.get(volume, LOUDNESS["normal"]) * np.sin(2 * np.pi * hz * t) * fade).astype(np.float32))
     return np.concatenate(parts)
+
+
+def gone_quiet(chunks, rate):
+    """(pure) The last 0.12 s are quiet next to the loudest moment of the line."""
+    import numpy as np
+    audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+    n = max(int(rate * 0.02), 1)
+    if audio.size < n * 12:
+        return False
+    frames = audio[audio.size % n:].reshape(-1, n)
+    level = np.sqrt((frames ** 2).mean(axis=1))
+    return float(level[-6:].max()) < 0.06 * float(level.max())
 
 
 def beep(kind, volume="normal"):
@@ -542,6 +559,8 @@ class Voice:
         self.loading_since = 0
         self.stream = None       # the open microphone stream
         self.held = False        # a talk button held: chunks are kept
+        self.ending = None       # (3.15.1) let go, but the word may not be out yet
+        self.may_be_mark = None  # (3.15.1) text -> True: not a command, but one mark may have been meant
         self.always = False      # the stream stays open between presses
         self.chunks = []
         self.preroll = collections.deque()
@@ -669,6 +688,9 @@ class Voice:
             self.preroll_frames = 0
 
     def start(self, mic_name=None):
+        ending = self.ending
+        if ending:  # (pressed again right away: the line before goes first)
+            self._finish(ending)
         with self.lock:
             if self.held:
                 return False
@@ -690,15 +712,50 @@ class Voice:
     def stop(self, type_text):
         """Stops keeping audio (closes the mic unless always listening); turns
         what was said into text on a worker thread and hands it to
-        type_text(text) (None when nothing was heard)."""
-        import numpy as np
+        type_text(text) (None when nothing was heard). The microphone stays on
+        until the word is out (3.15.1): cut off, "Skull" came back as "Smash"."""
         with self.lock:
-            if not self.held:
+            if not self.held or self.ending:
                 return
+            held = time.time() - self.started
+            ending = self.ending = (type_text, held)
+        if held < SHORTEST or self.model is None or not self.chunks:
+            self._finish(ending)
+            return
+
+        def wait():
+            end = time.time() + TAIL
+            time.sleep(TAIL_MIN)
+            while self.ending is ending and time.time() < end and not gone_quiet(list(self.chunks), self.rate):
+                time.sleep(0.03)
+            self._finish(ending)
+
+        threading.Thread(target=wait, daemon=True).start()
+
+    def mark_meant(self, engine, audio, raw):
+        """(3.15.1) A short line that is no command, but sounds like one mark's name: that name."""
+        if self.may_be_mark is None or getattr(engine, "kind", "") != "moonshine" or audio.size > RATE * SHORT_LINE:
+            return None
+        try:
+            if not self.may_be_mark(raw):
+                return None
+            import cf_commands
+            return engine.model.fit([name.capitalize() + "." for name in cf_commands.MARKS])
+        except Exception as err:
+            core.note("mark check: %r" % (err,))
+            return None
+
+    def _finish(self, ending):
+        """The recording ends here and becomes text."""
+        import numpy as np
+        type_text, held = ending
+        with self.lock:
+            if self.ending is not ending:
+                return  # (done already)
+            self.ending = None
             self.held = False
             if not self.always:
                 self._close()
-            held = time.time() - self.started
             audio = np.concatenate(self.chunks) if self.chunks else np.zeros(0, dtype=np.float32)
             audio = to_rate(audio, self.rate)
             self.chunks = []
@@ -724,6 +781,9 @@ class Voice:
                 prompt, hotwords = engine.prompt(wow_words, custom)
                 raw = engine.recognize(audio, prompt, hotwords)
                 last = dict(getattr(engine, "last", {}) or {})
+                mark = self.mark_meant(engine, audio, raw)
+                if mark:
+                    last["heard_as"], raw = raw, mark
                 text, why = finish_why(raw, prompt, hotwords, wow_words, custom, getattr(engine, "out_lang", getattr(engine, "lang", "en")))
             except Exception as err:
                 self.status("Couldn't turn that into text: %s" % err)

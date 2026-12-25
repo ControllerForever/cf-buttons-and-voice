@@ -440,6 +440,7 @@ class Service:
                 self.show(line + "   (tap to send, hold to delete)" if waits else line)
             self.set_state("ready", "Heard in %.2f s" % took)
 
+        self.voice.may_be_mark = lambda text: core.may_be_mark(core_config(cfg), text)
         self.voice.stop(type_text)
 
     def open_window(self, cfg, what, name):

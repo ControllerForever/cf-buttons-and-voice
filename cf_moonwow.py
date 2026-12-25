@@ -82,6 +82,12 @@ def trim_silence(audio, rate=16000, pad=0.25, floor=0.02):
     return audio[a * n: b * n]
 
 
+def _log_softmax(x):
+    x = x.astype(np.float64)
+    x = x - x.max()
+    return x - np.log(np.exp(x).sum())
+
+
 class WholeLine:
     def __init__(self, model_dir, tokenizer_json=None, threads=None, float_only=False):
         cfg = json.load(open(os.path.join(model_dir, "streaming_config.json"), encoding="utf-8"))
@@ -126,18 +132,51 @@ class WholeLine:
         enc = self.enc.run(None, {"features": feats})[0]
         mem = self.adapt.run(None, {"encoded": enc, "pos_offset": np.zeros(1, np.int64)})[0]
         kx, vx = self.xkv.run(None, {"memory": mem})
+        self.heard = None  # (for fit: the sound, the first step and how sure the words were)
         ks = np.zeros((self.depth, 1, self.heads, 0, self.head_dim), np.float32)
         vs = ks
         token = np.array([[self.bos]], np.int64)
         if max_tokens is None:
             max_tokens = int(audio.shape[1] / 16000 * 8) + 10
-        out = []
+        out, sure, first = [], 0.0, None
         for _ in range(max_tokens):
             logits, ks, vs, kx, vx = self.dec.run(None, {
                 "token": token, "k_self": ks, "v_self": vs, "out_k_cross": kx, "out_v_cross": vx})
             nxt = int(np.argmax(logits[0, -1]))
+            odds = _log_softmax(logits[0, -1])
+            sure += float(odds[nxt])
+            if first is None:
+                first = (odds, ks, vs, kx, vx)
             if nxt == self.eos:
                 break
             out.append(nxt)
             token = np.array([[nxt]], np.int64)
+        self.heard = first and (first, sure)
         return self.tok.decode(out, skip_special_tokens=True).strip()
+
+    def fit(self, phrases, within=3.4, lead=1.0):
+        """(3.15.1) Which of these phrases the last line may have been: one word alone tells the model
+        little, and it wrote "Smash" or "Sculpt" for "Skull". The best one, when it fits the sound nearly
+        as well as what was written (within) and clearly better than the next (lead); or None.
+        (measured 12-24: marks 256 of 270 instead of 213, whole chat words 0 of 152 taken)"""
+        if not self.heard:
+            return None
+        (odds, ks, vs, kx, vx), sure = self.heard
+        steps, scores = {(): (odds, ks, vs)}, []
+        for phrase in phrases:
+            score, before = 0.0, ()
+            for token in self.tok.encode(phrase, add_special_tokens=False).ids + [self.eos]:
+                odds, ks, vs = steps[before]
+                score += float(odds[token])
+                if token == self.eos or score < sure - within - lead:  # (can't win or come close any more)
+                    break
+                before += (token,)
+                if before not in steps:
+                    logits, ks, vs, _, _ = self.dec.run(None, {
+                        "token": np.array([[token]], np.int64), "k_self": ks, "v_self": vs, "out_k_cross": kx, "out_v_cross": vx})
+                    steps[before] = (_log_softmax(logits[0, -1]), ks, vs)
+            scores.append((score, phrase))
+        scores.sort(reverse=True)
+        best = scores[0]
+        near = scores[1][0] if len(scores) > 1 else -1e9
+        return best[1] if best[0] >= sure - within and best[0] - near >= lead else None

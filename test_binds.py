@@ -881,6 +881,77 @@ class ChatAlwaysCloses315(unittest.TestCase):
             self.assertIsNone(c.find(said), said)
 
 
+class ShortWords3151(unittest.TestCase):
+    """3.15.1 (Diail: "skull" by itself came back as Smash, Sculpt...): the end of the word was cut off."""
+
+    def voice(self, kind="moonshine", raw="Smash!", fits="Skull."):
+        import types
+        import cf_voice
+        v = cf_voice.Voice(lambda text: None, lambda text, took: None)
+        v.asked = []
+        v.model = types.SimpleNamespace(
+            kind=kind, name="x", lang="en", prompt=lambda *a: (None, None), sizes=[],
+            model=types.SimpleNamespace(fit=lambda names: v.asked.append(names) or fits))
+        v.model.recognize = lambda audio, *a: v.model.sizes.append(audio.size / 16000.0) or raw
+        v.stream = types.SimpleNamespace(stop=lambda: None, close=lambda: None)
+        v.may_be_mark = lambda text: c.may_be_mark({}, text)
+        import cf_backbuttons_core as c
+        return v
+
+    def say(self, v, after, held=0.6):
+        """Held, let go, and `after`: what the microphone still gets, 0.05 s at a time."""
+        import numpy as np
+        loud, quiet = np.full(800, 0.5, np.float32), np.full(800, 0.001, np.float32)
+        v.chunks, v.started, v.held = [loud] * 12, time.time() - held, True
+        typed = []
+        v.stop(typed.append)
+        for on in after:
+            time.sleep(0.05)
+            if v.held:
+                v.chunks.append(loud if on else quiet)
+        for _ in range(100):
+            if typed:
+                break
+            time.sleep(0.02)
+        return typed
+
+    def test_the_word_is_heard_out(self):
+        import unittest.mock as mock
+        with mock.patch("cf_voice.log_heard"):
+            v = self.voice()
+            self.assertEqual(self.say(v, [1, 1, 1, 0, 0, 0, 0, 0, 0, 0]), ["Skull."])
+            self.assertGreater(v.model.sizes[0], 0.75)
+            v = self.voice()  # (never longer than TAIL, however loud the room is)
+            t = time.time()
+            self.assertEqual(self.say(v, []), ["Skull."])
+            self.assertLess(time.time() - t, 0.8)
+            v = self.voice()  # (pressed again right away: the first line isn't lost)
+            v.stream = None
+            typed = []
+            import numpy as np
+            v.chunks, v.started, v.held = [np.full(8000, 0.5, np.float32)], time.time() - 1, True
+            v._open = lambda mic: None
+            v.stop(typed.append)
+            self.assertTrue(v.start())
+            time.sleep(0.6)
+            self.assertEqual((typed, v.held), (["Skull."], True))
+
+    def test_only_when_a_mark_may_be_meant(self):
+        import numpy as np
+        short, long = np.zeros(16000, np.float32), np.zeros(48000, np.float32)
+        v = self.voice()
+        self.assertEqual(v.mark_meant(v.model, short, "Smash!"), "Skull.")
+        self.assertIn("Skull.", v.asked[0])
+        for engine, audio, raw in (("moonshine", long, "Smash!"), ("whisper", short, "Smash!"), ("moonshine", short, "Wave."),
+                                   ("moonshine", short, "")):
+            v = self.voice(engine)
+            self.assertIsNone(v.mark_meant(v.model, audio, raw), raw)
+        import cf_backbuttons_core as c
+        self.assertFalse(c.may_be_mark({"talk_commands": False}, "Smash!"))
+        self.assertFalse(c.may_be_mark({"talk_language": "de"}, "Smash!"))
+        self.assertFalse(c.may_be_mark({"talk_own_commands": ["smash = /cast Smash"]}, "Smash!"))
+
+
 class VoiceCommands314(unittest.TestCase):
     """3.14 (primalisten, 24ourcity): "invite", "emote wave", "bags" by themselves are done, not typed."""
 
