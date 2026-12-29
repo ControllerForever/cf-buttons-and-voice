@@ -99,7 +99,7 @@ class PhoneHost:
         if svc.pending is not None or svc.waiting.waiting():
             svc.throw_away()  # (a line still in chat would go out in front of this one)
         jobs = [("chat", ("open",)), ("chat", ("words",)), ("sleep", 0.1), ("paste", text), ("keys", ("enter",))]
-        if svc.cfg["close"]:
+        if svc.cfg["close"] or svc.slash_works():  # (3.18: WoW's "IM" chat stayed open, the Bags key was typed into it)
             jobs += [("sleep", 0.12), ("chat", ("close",))]
         return self._typed(*jobs)
 

@@ -553,7 +553,7 @@ class Phone317(unittest.TestCase):
     def test_buttons_lines_and_talking(self):
         self.assertEqual((self.first["pc"], self.first["device"], self.first["wow"]), ("Steam Deck", "deck", "front"))
         self.assertEqual(self.ask(t="line", channel="party", text="on my way")["t"], "done")
-        self.assertEqual(self.keys, ["press:slash", "erase:1", "press:slash", "erase:1", "/p on my way", "enter"])
+        self.assertEqual(self.keys, ["press:slash", "erase:1", "press:slash", "erase:1", "/p on my way", "enter", "press:slash", "erase:1", "escape"])  # (3.18) and closed behind it
         self.assertEqual(self.ask(t="press", id="own:mount up")["t"], "done")
         self.assertIn("/cast Pinto", self.keys)
         with mock.patch("cf_commands.addon_line", lambda what, accounts: None), mock.patch("cf_commands.saved_keys", lambda accounts: {}):
