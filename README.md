@@ -11,6 +11,8 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 
 **Steam Deck / SteamOS:** the same app as a Decky Loader plugin, **CF Voice** - same languages, engines and settings, same version number (both update together). Install: [steamos/README.md](steamos/README.md).
 
+**Android phone** (3.17): an app that talks and presses buttons for you in WoW on your PC or Steam Deck. See [Your phone](#your-phone).
+
 ## Quick start (voice)
 
 1. Open `CFButtonsAndVoice.exe`. Keep it open while you play (minimised is fine).
@@ -63,6 +65,22 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 | Parakeet | about 0.4 s | Good plain English, no WoW word hints. About 600 MB. |
 
 On our WoW test set (281 spoken lines, six voices and accents): Fast WoW 7.7% word errors in 0.2 s, Whisper small 7.0% in 1.1 s.
+
+## Your phone
+
+An Android phone (Android 8 or newer) as a microphone and a set of buttons for WoW: talk into it, type on it, or tap Invite, Ready Check, Skull, Bags and the rest. Good on a couch, on a tablet, or when you stream WoW.
+
+1. On the PC: **Phone > Connect a phone**. Point the phone's camera at the code to get the app (`CF-Voice-Phone.apk`, also on the [Releases](https://github.com/ControllerForever/cf-buttons-and-voice/releases/latest) page). It isn't in the Play Store, so Android asks if your browser may install apps.
+2. Open **CF Voice** on the phone. On the same Wi-Fi your PC finds it by itself.
+3. Both show the same six digits: press **Yes** on both. From then on it connects by itself.
+
+- **Talk:** hold the big button and speak. Your words come up to check first; **Just send** skips that. Slide your finger away to throw it out. Settings has **Tap to talk**.
+- **Commands:** one tap, one action. Hold a button to make it a favourite. Your own commands from My commands are there too.
+- **Doesn't show up?** Guest Wi-Fi often keeps devices apart. Type the address the phone shows on your PC (also for Tailscale and the like).
+- **Private:** the phone and your PC talk to each other directly, encrypted, and nothing goes over the internet. Your PC turns the speech into text, as always. Only phones you said Yes to can do anything, and only what's on their buttons or a line of chat.
+- WoW must be the window in front on your PC.
+
+To build it: `python phone/build.py` (needs the Android SDK build tools, Kotlin and a JDK).
 
 ## Languages
 

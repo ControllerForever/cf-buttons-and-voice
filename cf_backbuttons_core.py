@@ -189,7 +189,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.16"
+VERSION = "3.17"
 
 
 class WaitingLine:
@@ -780,7 +780,7 @@ def load_config(path=None):
             "sync_on": data.get("sync_on") is True,
             "sync_folder": data.get("sync_folder") if isinstance(data.get("sync_folder"), str) else None,
             "sync_wow": data.get("sync_wow") if isinstance(data.get("sync_wow"), str) else None,
-            "ui_page": data.get("ui_page") if data.get("ui_page") in ("voice", "chat", "back", "gyro", "sync", "app") else "voice",
+            "ui_page": data.get("ui_page") if data.get("ui_page") in ("voice", "chat", "phone", "back", "gyro", "sync", "app") else "voice",
             "gyro_mode": data.get("gyro_mode") if data.get("gyro_mode") in ("off", "always", "rt", "lt", "button", "toggle") else "off",
             "gyro_button": _clean_gyro_button(data.get("gyro_button")),
             "gyro_speed": _num(data.get("gyro_speed"), 0.5, 100, 16),

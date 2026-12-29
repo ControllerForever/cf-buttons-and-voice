@@ -1,0 +1,13 @@
+<resources>
+  <string name="app">CF Voice</string>
+  <color name="ink">#0F1320</color>
+  <style name="App" parent="android:Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/ink</item>
+    <item name="android:colorBackground">@color/ink</item>
+    <item name="android:statusBarColor">#00000000</item>
+    <item name="android:navigationBarColor">#00000000</item>
+    <item name="android:colorAccent">#6CBAFF</item>
+    <item name="android:colorControlActivated">#6CBAFF</item>
+    <item name="android:textColorHighlight">#554AA8FF</item>
+  </style>
+</resources>

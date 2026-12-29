@@ -490,5 +490,101 @@ class VoiceCommands314(unittest.TestCase):
             self.assertEqual(c.key_for(c.BAGS, c.saved_keys(c.deck_accounts(home))), ([], "I"))
 
 
+class Phone317(unittest.TestCase):
+    """3.17: an Android phone on the Deck, over the real link (cf_phone) with the Windows tests' stand-in phone."""
+
+    def setUp(self):
+        import tempfile
+        import threading
+        import types
+        import cf_phone
+        import deck_inject
+        from test_phone import FakePhone
+        self.keys, self.front, self.fail = [], True, False
+        self.dir = tempfile.TemporaryDirectory()
+
+        def paste(line, log=None):
+            if self.fail:
+                raise RuntimeError("no display")
+            self.keys.append(line)
+
+        for name, stand in (("wow_in_front", lambda: self.front), ("keys", lambda *a: self.keys.extend(a)), ("paste", paste), ("slash_key", lambda: True)):
+            one = mock.patch.object(deck_inject, name, stand)
+            one.start()
+            self.addCleanup(one.stop)
+        w = self.w = svc.Service.__new__(svc.Service)
+        w.cfg = dict(svc.DEFAULTS, own_commands=["mount up = /cast Pinto"])
+        w.typer, w.talking, w.pending, w.waiting = svc.queue.Queue(), None, None, svc.core.WaitingLine()
+        w.log, w.show, w.set_state, w.slash_works = lambda t: None, lambda t: None, lambda *a: None, lambda: True
+        w.cf_voice, w.ready = types.SimpleNamespace(beep=lambda *a: None), lambda: True
+        self.sound = []
+        w.voice = types.SimpleNamespace(start=lambda remote=False: remote, feed=self.sound.append, drop=lambda: self.sound.append("dropped"),
+                                        stop=lambda done: threading.Thread(target=done, args=("party on my way",)).start())
+        threading.Thread(target=w.type_loop, daemon=True).start()
+        self.phone = FakePhone()
+        w.phone = cf_phone.Link(self.dir.name, svc.PhoneHost(w), name="Steam Deck", port=self.phone.port)
+        w.phone_do("pair", True)
+        self.assertEqual(len(w.phone_status()["qr"]), len(w.phone_status()["qr"][0]))
+        self.assertIsNone(w.phone_do("call", "127.0.0.1"))
+        digits = self.phone.accept()
+        end = time.time() + 5
+        while not w.phone_status()["pairing"]["digits"] and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual((w.phone_status()["pairing"]["digits"], w.phone_status()["qr"]), (digits, None))
+        self.phone.yes()
+        w.phone_do("answer", True)
+        self.phone.paired()
+        self.first = self.phone.hear("state")
+
+    def tearDown(self):
+        self.w.phone.stop()
+        self.phone.close()
+        time.sleep(0.05)
+        self.dir.cleanup()
+
+    def ask(self, **message):
+        self.keys.clear()
+        self.phone.say(dict(message, n=1))
+        got = self.phone.hear()
+        while got["t"] not in ("done", "sorry"):
+            got = self.phone.hear()
+        return got
+
+    def test_buttons_lines_and_talking(self):
+        self.assertEqual((self.first["pc"], self.first["device"], self.first["wow"]), ("Steam Deck", "deck", "front"))
+        self.assertEqual(self.ask(t="line", channel="party", text="on my way")["t"], "done")
+        self.assertEqual(self.keys, ["press:slash", "erase:1", "press:slash", "erase:1", "/p on my way", "enter"])
+        self.assertEqual(self.ask(t="press", id="own:mount up")["t"], "done")
+        self.assertIn("/cast Pinto", self.keys)
+        with mock.patch("cf_commands.addon_line", lambda what, accounts: None), mock.patch("cf_commands.saved_keys", lambda accounts: {}):
+            self.assertEqual(self.ask(t="press", id="bags")["t"], "done")
+        end = time.time() + 2
+        while not self.keys and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual(self.keys, ["press:shift+b"], "no talk button opened chat: nothing to close")
+        # talking on the phone
+        self.phone.say({"t": "talk", "channel": "say", "check": True})
+        self.phone.hear("listening")
+        self.phone.say(b"\1\2" * 800, 65)
+        self.phone.say({"t": "talk_end"})
+        got = self.phone.hear("heard")
+        self.assertEqual((got["channel"], got["text"]), ("party", "On my way"))
+        self.assertEqual(self.sound, [b"\1\2" * 800])
+        # removed in the panel
+        self.w.phone_do("forget", self.w.phone_status()["phones"][0]["id"])
+        self.assertEqual(self.w.phone_status()["phones"], [])
+
+    def test_nothing_typed(self):
+        self.front = False
+        got = self.ask(t="line", channel="say", text="hello")
+        self.assertEqual((got["t"], self.keys), ("sorry", []))
+        self.assertIn("Deck", got["why"])
+        self.assertEqual((self.ask(t="press", id="bags")["t"], self.keys), ("sorry", []))
+        self.front, self.w.talking = True, (0, "group", True)
+        self.assertEqual((self.ask(t="line", channel="say", text="hello")["t"], self.keys), ("sorry", []), "the Deck's own talk button is held")
+        self.w.talking, self.fail = None, True
+        self.assertEqual(self.ask(t="line", channel="say", text="hello")["t"], "sorry")
+
+
 if __name__ == "__main__":
     unittest.main()

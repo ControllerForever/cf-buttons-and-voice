@@ -405,11 +405,11 @@ class Pads(threading.Thread):
             t.join(2)
 
     def open_window(self, config, what, name, chat_open):
-        """(3.14) "Bags": chat closes and WoW's own key for them is pressed."""
+        """(3.14) "Bags": chat closes and WoW's own key for them is pressed. None, or why not."""
         import cf_voice
         if not wow_in_front():  # (never a loose key in another program)
             self.out.put(("overlay", "(%s: WoW isn't in front)" % name))
-            return
+            return "WoW isn't in front"
         import cf_commands
         line = cf_commands.addon_line(what, wow_accounts(config))
         if line:  # (Controller Forever's own window: its command, sent at once)
@@ -428,7 +428,7 @@ class Pads(threading.Thread):
         core.note("voice command %s: key %s" % (name, "-".join(key[0] + [key[1]]) if key else "none"))
         if key is None:
             self.out.put(("overlay", "(%s has no key in WoW. Set one in WoW's Options > Keybindings)" % name))
-            return
+            return "%s has no key in WoW. Set one in WoW's Options > Keybindings" % name
         self.send("PRESS", key)
         cf_voice.beep("done", config.get("talk_volume", "normal"))
         self.out.put(("overlay", "(%s)" % name))
@@ -567,6 +567,26 @@ class Pads(threading.Thread):
         self.voice.meant = lambda text: core.meant(config, text)
         self.voice.stop(type_text)
 
+    def phone_line(self, config, line):
+        """(3.17) A whole line from the phone: chat opens, the line goes in and is sent. None, or why not."""
+        import cf_voice
+        if not wow_in_front():
+            return "WoW isn't in front on your PC"
+        if walled():
+            return "WoW runs as administrator, so Windows keeps my words out. Start CF Voice as administrator too"
+        self.chat_ready()
+        if self.throw_away():  # (a line from a talk button still sat in chat)
+            time.sleep(0.1)
+        if not self.open_chat():
+            self.send("ENTER", None)
+            time.sleep(0.15)
+        core.note("phone: typing %r" % (line,))
+        self.type_line(config, line, True)
+        self.after_sending(config)
+        cf_voice.beep("done", config.get("talk_volume", "normal"))
+        self.out.put(("overlay", line))
+        return None
+
     def device_list(self):
         return [(d["name"], d["guid"], d["buttons"]) for d in self.devices.values()]
 
@@ -690,6 +710,66 @@ def slash_works(config):
 def front_title():
     exe, title = _front_process()
     return "%s - %s" % (os.path.basename(exe) or "?", title or "?")
+
+
+class PhoneHost:
+    """(3.17) What cf_phone.Link needs from the Windows app. Called from the phone's threads."""
+
+    def __init__(self, pads):
+        self.pads = pads
+
+    def config(self):
+        return self.pads.mapper.config
+
+    def state(self):
+        import cf_commands
+        import cf_wowwatch
+        config, voice = self.config(), self.pads.voice
+        wow = "front" if wow_in_front() else "running" if cf_wowwatch.wow_running() else "off"
+        ready = voice is not None and voice.model is not None and not voice.loading
+        return {"wow": wow, "engine": "ready" if ready else "loading", "language": core.typed_language(config) or "en",
+                "own": cf_commands.parse_custom(config.get("talk_own_commands") or [])}
+
+    def line(self, text):
+        return self.pads.phone_line(self.config(), text)
+
+    def window(self, what, name):
+        import cf_commands
+        line = cf_commands.addon_line(what, wow_accounts(self.config())) if wow_in_front() else None
+        if line:  # (Controller Forever's own window)
+            return self.line(line)
+        why = self.pads.open_window(self.config(), what, name, False)
+        return "WoW isn't in front on your PC" if why == "WoW isn't in front" else why
+
+    def talk_start(self):
+        voice = self.pads.voice
+        if voice is None or voice.model is None:
+            return "The speech engine is still loading on your PC"
+        if not voice.start(remote=True):
+            return "CF Voice is listening to your PC's microphone right now"
+        core.note("phone: listening")
+        self.pads.out.put(("talk", "Listening to your phone..."))
+        return None
+
+    def talk_audio(self, sound):
+        self.pads.voice.feed(sound)
+
+    def talk_stop(self, done):
+        config = self.config()
+
+        def heard(text):
+            self.pads.out.put(("overlay", "(phone: %s)" % text if text else "(nothing)"))
+            done(text)
+
+        self.pads.voice.meant = lambda text: core.meant(config, text)
+        self.pads.voice.stop(heard)
+
+    def talk_cancel(self):
+        self.pads.voice.drop()
+        self.pads.out.put(("overlay", "(cancelled)"))
+
+    def changed(self):
+        self.pads.out.put(("phone",))
 
 
 def list_controllers():
@@ -1651,6 +1731,143 @@ def main_window():
     ttk.Button(right, style="Ghost.TButton", text="Edit", command=own_commands).pack(side="right")
     show_language()
     tk.Frame(pc, bg=C["bg"], height=int(18 * S)).pack(fill="x")
+
+    # ================= PHONE (3.17) =================
+    import cf_phone
+    pf = make_page("phone", "Phone", "\uE8EA")
+    link = cf_phone.Link(os.path.dirname(core.config_path()), PhoneHost(pads), core.note)
+    globals_box["phone_link"] = link
+    phone_box = group(pf, "Your phone")
+    phone_sheet = {"tick": None}
+
+    def phone_paint():
+        cf_ui.clear(phone_box)
+        found = link.phones()
+        if not found:
+            _, right = cf_ui.row(phone_box, C, "Talk and press buttons from your Android phone")
+            ttk.Button(right, text="Connect a phone", style="Accent.TButton", command=phone_connect).pack(side="right")
+        for p in found:
+            f, right = cf_ui.row(phone_box, C, p["name"])
+            tk.Label(f.line, text="\u25cf", fg=C["grn"] if p["on"] else C["dim"], bg=C["pan"], font=("Segoe UI", 9)).pack(
+                side="left", before=f.title, padx=(0, 8))
+            label(f.line, "Connected" if p["on"] else "Open CF Voice on it and it connects by itself", fg=C["dim"],
+                  font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
+            cf_ui.icon_button(right, "\uE711", lambda i=p["id"]: link.forget(i), C, C["red"], "Remove").pack(side="right")
+        if found:
+            phone_more.pack(side="left")
+        else:
+            phone_more.pack_forget()
+
+    phone_row = buttons_row(pf)
+    phone_more = ttk.Button(phone_row, text="Connect another phone", style="Ghost.TButton", command=lambda: phone_connect())
+    b = group(pf, "What it does")
+    for title, text in (("Talk", "Hold the big button on the phone and speak. The phone is the microphone"),
+                        ("Buttons", "Invite, trade, target marks, emotes, bags, map and your own commands"),
+                        ("Type", "Write a line on the phone and it goes into WoW chat")):
+        f_ = tk.Frame(b, bg=C["pan"])
+        f_.pack(fill="x", padx=14, pady=5)
+        label(f_, title, font=("Segoe UI Semibold", 10), width=9, anchor="w").pack(side="left", anchor="n")
+        label(f_, text, fg=C["mut"], wraplength=int(480 * S)).pack(side="left", anchor="w")
+    tk.Frame(pf, bg=C["bg"], height=int(18 * S)).pack(fill="x")
+
+    def phone_connect():
+        """Drawn over the window: how to get the app, then the six digits, then "connected"."""
+        sh, inner, done = sync_sheet("Connect a phone", "The phone and this PC need to be on the same Wi-Fi or home network.")
+        link.pair()
+        body = tk.Frame(inner, bg=C["bg"])
+        body.pack(fill="both", expand=True)
+        shown = {"what": None}
+
+        def fresh():
+            for w in body.winfo_children():
+                w.destroy()
+
+        def looking():
+            fresh()
+            top_ = tk.Frame(body, bg=C["bg"])
+            top_.pack(fill="x", padx=26, pady=(6, 0))
+            px, n = max(3, int(round(3.6 * S))), len(cf_phone.APP_QR)
+            side_ = (n + 8) * px
+            qr = tk.Canvas(top_, width=side_, height=side_, bg="#ffffff", highlightthickness=0, bd=0)
+            qr.pack(side="left")
+            for y, bits in enumerate(cf_phone.APP_QR):
+                for x in range(n):
+                    if bits >> (n - 1 - x) & 1:
+                        qr.create_rectangle((x + 4) * px, (y + 4) * px, (x + 5) * px, (y + 5) * px, fill="#0b0e14", width=0)
+            steps = tk.Frame(top_, bg=C["bg"])
+            steps.pack(side="left", fill="both", expand=True, padx=(int(24 * S), 0))
+            for i, (t, more) in enumerate((("Point your phone's camera at this code", "It downloads the CF Voice app (Android 8 or newer). Have it already? Skip this."),
+                                           ("Open the file on your phone", "Android asks once if you trust it, because it isn't from the Play Store."),
+                                           ("Open CF Voice on your phone", "It finds this PC by itself.")), 1):
+                f_ = tk.Frame(steps, bg=C["bg"])
+                f_.pack(fill="x", pady=(0, int(12 * S)))
+                label(f_, str(i), fg=C["gold"], font=("Georgia", 15, "bold"), width=2, anchor="w").pack(side="left", anchor="n")
+                t_ = tk.Frame(f_, bg=C["bg"])
+                t_.pack(side="left", fill="x", expand=True)
+                label(t_, t, font=("Segoe UI Semibold", 11), wraplength=int(360 * S)).pack(anchor="w")
+                label(t_, more, fg=C["mut"], font=("Segoe UI", 9), wraplength=int(360 * S)).pack(anchor="w")
+            card_ = group(body, "Looking for your phone...")
+            f_, right_ = cf_ui.row(card_, C, "Doesn't show up?", "The phone shows its address under Can't find your PC. This also works over Tailscale")
+            at = tk.Entry(right_, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", width=18, font=("Segoe UI", 10))
+            say_ = label(card_, "", fg=C["gold"], font=("Segoe UI", 9))
+
+            def go(_=None):
+                bad = link.call(at.get())
+                say_.configure(text=bad or "Calling %s..." % at.get().strip())
+                say_.pack(anchor="w", padx=14, pady=(0, 8))
+
+            ttk.Button(right_, text="Try", style="Ghost.TButton", command=go).pack(side="right", padx=(8, 0))
+            at.pack(side="right", ipady=4)
+            label(right_, "Address on your phone", fg=C["dim"], font=("Segoe UI", 9)).pack(side="right", padx=(0, 8))
+            at.bind("<Return>", go)
+
+        def number(now):
+            fresh()
+            label(body, "Does %s show the same number?" % now["name"], font=("Segoe UI Semibold", 13)).pack(pady=(int(34 * S), 0))
+            label(body, "%s %s" % (now["digits"][:3], now["digits"][3:]), fg=C["gold"], font=("Segoe UI Semibold", 46)).pack(pady=int(18 * S))
+            f_ = tk.Frame(body, bg=C["bg"])
+            f_.pack()
+
+            def yes():
+                f_.destroy()
+                label(body, "Now press Yes on your phone too", fg=C["mut"], font=("Segoe UI", 11)).pack()
+                link.answer(True)
+
+            ttk.Button(f_, text="Yes, connect it", style="Accent.TButton", command=yes).pack(side="left", ipadx=8, ipady=3)
+            ttk.Button(f_, text="No", style="Ghost.TButton", command=lambda: link.answer(False)).pack(side="left", padx=(10, 0), ipadx=8, ipady=3)
+
+        def finished(good):
+            fresh()
+            label(body, "\uE73E" if good else "\uE711", fg=C["grn"] if good else C["gold"], font=("Segoe MDL2 Assets", 40)).pack(pady=(int(44 * S), 12))
+            label(body, "Connected" if good else "Not connected", font=("Segoe UI Semibold", 17)).pack()
+            label(body, "Hold the big button on your phone and speak." if good else
+                  "It was turned away, or nothing showed up in time. Nothing was saved.", fg=C["mut"], font=("Segoe UI", 11)).pack(pady=(4, 18))
+            f_ = tk.Frame(body, bg=C["bg"])
+            f_.pack()
+            if not good:
+                ttk.Button(f_, text="Try again", style="Accent.TButton", command=lambda: (link.pair(), look())).pack(side="left", padx=(0, 10))
+            ttk.Button(f_, text="Done", style="Accent.TButton" if good else "Ghost.TButton", command=sh.destroy).pack(side="left")
+
+        def look():
+            """What the page shows follows the link."""
+            now = link.pairing()
+            want = ("done" if now["end"] == "done" else "number " + now["digits"] if now["digits"] else
+                    "look" if now["on"] and now["end"] != "no" else "no")
+            if want != shown["what"]:
+                shown["what"] = want
+                {"done": lambda: finished(True), "look": looking, "no": lambda: finished(False)}.get(want, lambda: number(now))()
+                done()
+
+        phone_sheet["tick"] = look
+        sh.bind("<Destroy>", lambda e: e.widget is sh and (phone_sheet.update(tick=None), link.pair(False), phone_paint()))
+        look()
+
+    def phone_tick():
+        if phone_sheet["tick"]:
+            phone_sheet["tick"]()
+
+    globals_box["phone"], globals_box["phone_tick"], globals_box["phone_connect"] = phone_paint, phone_tick, phone_connect
+    phone_paint()
 
     # ================= BACK BUTTONS =================
     import cf_binds
@@ -2705,6 +2922,7 @@ def main_window():
                            lambda text, took: pads.out.put(("heard", ('Heard: "%s"  (%.2f s)' % (text, took))
                                                             if text else "Heard nothing.")))
     pads.voice = voice
+    link.start()
     voice.set_words(config.get("wow_words", True), config.get("custom_words", []))
     voice.set_language(config.get("talk_language", "en"), config.get("talk_translate"))
     voice.load(core.engine_to_load(config))
@@ -2739,6 +2957,8 @@ def main_window():
                     strip.show(msg[1], 30)
                 elif msg[0] == "overlay":
                     strip.show(msg[1], 2.5)
+                elif msg[0] == "phone":
+                    globals_box["phone"]()
                 elif msg[0] == "heard":
                     heard_var.set(msg[1])
                 elif msg[0] == "learned" and msg[6] == "wizard":
@@ -2781,6 +3001,8 @@ def main_window():
             status_var.set("")  # (3.11 revamp: a message stays 14 s, then the line goes away)
         strip.tick()
         tick["n"] = tick.get("n", 0) + 1
+        if tick["n"] % 5 == 0:
+            globals_box["phone_tick"]()
         if tick["n"] % 40 == 1 and "gyro" in globals_box:  # (every 2 s: gyro status + battery)
             g = globals_box["gyro"]
             gyro_status.set(g.status)
@@ -2812,6 +3034,7 @@ def main_window():
         except Exception:
             pass
         watch.stopping = True
+        link.stop()
         pads.stopping = True
         pads.join(timeout=1)
         pads.hush.close()  # (again, in case the thread was busy: nobody stays muted)

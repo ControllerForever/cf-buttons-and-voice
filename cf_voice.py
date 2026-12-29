@@ -573,6 +573,7 @@ class Voice:
         self.ending = None       # (3.15.1) let go, but the word may not be out yet
         self.meant = None        # (3.15.1) text -> the commands it may have been (core.meant), or None
         self.always = False      # the stream stays open between presses
+        self.remote = False      # (3.17) this recording comes from a phone: feed(), not the microphone
         self.chunks = []
         self.preroll = collections.deque()
         self.preroll_frames = 0
@@ -655,7 +656,7 @@ class Voice:
 
         def callback(data, frames, when, flags):
             block = data[:, 0].copy()
-            if self.held:
+            if self.held and not self.remote:
                 self.chunks.append(block)
             elif self.always:
                 self.preroll.append(block)
@@ -698,13 +699,17 @@ class Voice:
             self.preroll.clear()
             self.preroll_frames = 0
 
-    def start(self, mic_name=None):
+    def start(self, mic_name=None, remote=False):
         ending = self.ending
         if ending:  # (pressed again right away: the line before goes first)
             self._finish(ending)
         with self.lock:
             if self.held:
                 return False
+            self.remote = remote
+            if remote:
+                self.chunks, self.held, self.started = [], True, time.time()
+                return True
             if self.stream is None:
                 try:
                     self.stream = self._open(mic_name)
@@ -720,6 +725,18 @@ class Voice:
             self.started = time.time()
             return True
 
+    def feed(self, sound):
+        """(3.17) Sound from the phone: 16 kHz, mono, 16 bit."""
+        import numpy as np
+        if self.held and self.remote and sum(c.size for c in self.chunks) < RATE * 120:
+            self.chunks.append(np.frombuffer(sound, dtype="<i2").astype(np.float32) / 32768.0)
+
+    def drop(self):
+        """(3.17) Forget what the phone is sending: it left in the middle of a word."""
+        with self.lock:
+            if self.held and self.remote:
+                self.held, self.ending, self.chunks = False, None, []
+
     def stop(self, type_text):
         """Stops keeping audio (closes the mic unless always listening); turns
         what was said into text on a worker thread and hands it to
@@ -730,7 +747,7 @@ class Voice:
                 return
             held = time.time() - self.started
             ending = self.ending = (type_text, held)
-        if held < SHORTEST or self.model is None or not self.chunks:
+        if self.remote or held < SHORTEST or self.model is None or not self.chunks:
             self._finish(ending)
             return
 
@@ -771,7 +788,7 @@ class Voice:
                 self._close()
             try:
                 audio = np.concatenate(self.chunks) if self.chunks else np.zeros(0, dtype=np.float32)
-                audio = to_rate(audio, self.rate)
+                audio = to_rate(audio, RATE if self.remote else self.rate)
             except Exception as err:
                 core.note("the recording couldn't be read: %r" % (err,))
                 audio = np.zeros(0, dtype=np.float32)

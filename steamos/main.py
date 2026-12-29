@@ -113,6 +113,9 @@ class Plugin:
     async def check_update(self):
         return await self._call("check_update", timeout=20)
 
+    async def phone_do(self, what, value=None):
+        return await self._call("phone_do", what, value)
+
     async def _unload(self):
         p = self.proc
         if not p:

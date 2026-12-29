@@ -33,7 +33,8 @@ def main():
     svc = cfvoice_service.Service(log, emit=lambda event, *args: reply({"event": event, "args": list(args)}))
     methods = {"get_status": svc.status, "set_config": svc.set_config, "start_capture": svc.start_capture,
                "set_button": svc.set_button, "remove_button": svc.remove_button, "mic_test": svc.mic_test,
-               "try_it": svc.try_it, "check_update": svc.check_update}
+               "try_it": svc.try_it, "check_update": svc.check_update,
+               "phone_do": svc.phone_do}
     reply({"ready": True})
     svc.start()
     for line in sys.stdin:
@@ -56,7 +57,7 @@ if __name__ == "__main__":
         import deck_audio  # noqa: F401  (first: points sounddevice at the bundled PortAudio)
         import numpy, onnxruntime, tokenizers, sounddevice  # noqa: F401
         import faster_whisper, ctranslate2, onnx_asr, moonshine_voice  # noqa: F401  (the other languages' engines)
-        import cf_moonwow, cf_voice, cf_backbuttons_core, deck_input, deck_inject  # noqa: F401
+        import cf_moonwow, cf_voice, cf_backbuttons_core, cf_phone, deck_input, deck_inject  # noqa: F401
         print("ok")
         sys.exit(0)
     main()

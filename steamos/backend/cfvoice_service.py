@@ -62,7 +62,90 @@ def migrate(data):
     return out
 
 
+class PhoneHost:
+    """(3.17) What cf_phone.Link needs from the Deck, the same as the Windows app's PhoneHost. Called from the
+    phone's threads."""
+    front = True  # (looked up by Service.watch: asking takes a moment here)
+
+    def __init__(self, svc):
+        self.svc = svc
+
+    def config(self):
+        return core_config(self.svc.cfg)
+
+    def state(self):
+        import cf_commands
+        return {"wow": "front" if self.front else "running", "engine": "ready" if self.svc.ready() else "loading",
+                "language": core.typed_language(self.config()) or "en", "device": "deck",
+                "own": cf_commands.parse_custom(self.svc.cfg.get("own_commands") or [])}
+
+    def _typed(self, *jobs):
+        """Types them after whatever is waiting, and says why not when it didn't work."""
+        svc, done = self.svc, threading.Event()
+        before = svc.type_errors
+        svc.do(*jobs, ("call", done.set))
+        if not done.wait(8):
+            return "Your Deck is still busy typing"
+        return None if svc.type_errors == before else "Your Deck couldn't type it"
+
+    def line(self, text):
+        import deck_inject
+        svc = self.svc
+        self.front = deck_inject.wow_in_front()
+        if not self.front:
+            return "WoW isn't in front on your Deck"
+        if svc.talking is not None:
+            return "The talk button on your Deck is held right now"
+        if svc.pending is not None or svc.waiting.waiting():
+            svc.throw_away()  # (a line still in chat would go out in front of this one)
+        jobs = [("chat", ("open",)), ("chat", ("words",)), ("sleep", 0.1), ("paste", text), ("keys", ("enter",))]
+        if svc.cfg["close"]:
+            jobs += [("sleep", 0.12), ("chat", ("close",))]
+        return self._typed(*jobs)
+
+    def window(self, what, name):
+        import cf_commands
+        line = cf_commands.addon_line(what, cf_commands.deck_accounts(HOME))
+        if line:  # (Controller Forever's own window)
+            return self.line(line)
+        return self.svc.open_window(self.svc.cfg, what, name, opened=False)
+
+    def talk_start(self):
+        svc = self.svc
+        if not svc.ready():
+            return "The speech engine is still loading on your Deck"
+        if svc.talking is not None or not svc.voice.start(remote=True):
+            return "CF Voice is listening to your Deck's microphone right now"
+        svc.set_state("listening", "Your phone")
+        return None
+
+    def talk_audio(self, sound):
+        self.svc.voice.feed(sound)
+
+    def talk_stop(self, done):
+        svc = self.svc
+
+        def heard(text):
+            svc.last_heard = text or "(nothing)"
+            svc.set_state("ready", "From your phone")
+            done(text)
+
+        svc.set_state("thinking", "")
+        svc.voice.meant = lambda text: core.meant(core_config(svc.cfg), text)
+        svc.voice.stop(heard)
+
+    def talk_cancel(self):
+        self.svc.voice.drop()
+        self.svc.set_state("ready", "Cancelled")
+
+    def changed(self):
+        pass  # (the panel asks by itself)
+
+
 class Service:
+    type_errors = 0
+    phone = None
+
     def __init__(self, log=print, emit=None):
         self.log = log
         self.emit = emit or (lambda event, *args: None)
@@ -130,8 +213,44 @@ class Service:
         self.reader = deck_input.PadReader(self.on_held, self.log)
         self.reader.start()
         threading.Thread(target=self.type_loop, daemon=True).start()
+        self.start_phone()
         threading.Thread(target=self.watch, daemon=True).start()
         threading.Thread(target=self.update_loop, daemon=True).start()
+
+    # ---- a phone (3.17): cf_phone, the same as on Windows
+    def start_phone(self):
+        import socket
+        import cf_phone
+        name = socket.gethostname()
+        try:
+            self.phone = cf_phone.Link(SETTINGS_DIR, PhoneHost(self), self.log, name="Steam Deck" if name.lower() == "steamdeck" else name)
+            self.phone.start()
+        except Exception as err:  # (talking on the Deck itself goes on without it)
+            self.phone = None
+            self.log("phone: %r" % (err,))
+
+    def phone_status(self):
+        import cf_phone
+        if self.phone is None:
+            return None
+        now = self.phone.pairing()
+        looking = now["on"] and not now["digits"]
+        return {"phones": self.phone.phones(), "pairing": now,
+                "qr": [format(row, "0%db" % len(cf_phone.APP_QR)) for row in cf_phone.APP_QR] if looking else None}
+
+    def phone_do(self, what, value=None):
+        """The panel's phone buttons. Gives back None, or what's wrong."""
+        if self.phone is None:
+            return "The phone connection didn't start"
+        if what == "pair":
+            self.phone.pair(bool(value))
+        elif what == "answer":
+            self.phone.answer(bool(value))
+        elif what == "forget":
+            self.phone.forget(str(value))
+        elif what == "call":
+            return self.phone.call(str(value or ""))
+        return None
 
     # ---- updates (3.10, roldion: "an auto update feature on Decky")
     def check_update(self):
@@ -153,6 +272,8 @@ class Service:
             time.sleep(3600)
 
     def stop(self):
+        if self.phone:
+            self.phone.stop()
         if self.reader:
             self.reader.stop()
         if self.voice:
@@ -177,8 +298,16 @@ class Service:
 
     def watch(self):
         """The engine's state -> ours; a language just picked is greeted once it's ready."""
+        looked = 0
         while True:
             time.sleep(0.3)
+            if self.phone and time.time() - looked > 2 and any(p["on"] for p in self.phone.phones()):
+                looked = time.time()
+                try:
+                    import deck_inject
+                    self.phone.host.front = deck_inject.wow_in_front()
+                except Exception:
+                    pass
             v = self.voice
             if v is None:
                 continue
@@ -221,6 +350,7 @@ class Service:
                 elif kind == "call":
                     arg()
             except Exception as err:
+                self.type_errors += 1
                 self.set_state("error", "Couldn't type it: %s" % (err,))
 
     # (3.15, lunarwhaler: the game menu came up instead of chat) Nobody can see from here whether chat is
@@ -446,14 +576,15 @@ class Service:
         self.voice.meant = lambda text: core.meant(core_config(cfg), text)
         self.voice.stop(type_text)
 
-    def open_window(self, cfg, what, name):
-        """(3.14) "Bags": chat closes and WoW's own key for them is pressed."""
+    def open_window(self, cfg, what, name, opened=True):
+        """(3.14) "Bags": chat closes and WoW's own key for them is pressed. opened=False: no talk button opened
+        chat (a phone's button, 3.17). Gives back None, or why not."""
         import cf_commands
         import deck_inject
         if not deck_inject.wow_in_front():  # (never a loose key in another program)
             self.show("(%s: WoW isn't in front)" % name)
             self.set_state("ready", "WoW isn't in front: nothing pressed")
-            return
+            return "WoW isn't in front on your Deck"
         accounts = cf_commands.deck_accounts(HOME)
         line = cf_commands.addon_line(what, accounts)
         if line:  # (Controller Forever's own window: its command, sent at once)
@@ -464,13 +595,13 @@ class Service:
             self.show("(%s)" % name)
             self.set_state("ready", name)
             return
-        if cfg["open_chat"]:
+        if cfg["open_chat"] and opened:
             self.do(("chat", ("close",)), ("sleep", 0.3))
         key = cf_commands.key_for(what, cf_commands.saved_keys(accounts))
         if key is None:
             self.show("(%s has no key in WoW. Set one in WoW's Options > Keybindings)" % name)
             self.set_state("ready", "%s has no key in WoW" % name)
-            return
+            return "%s has no key in WoW. Set one in WoW's Options > Keybindings" % name
         self.do(("press", key))
         self.cf_voice.beep("done", cfg["volume"])
         self.show("(%s)" % name)
@@ -542,7 +673,8 @@ class Service:
         except Exception:
             pass
         import cf_text
-        return {"update": self.update, "styles": [[k, n, sub] for k, n, sub in cf_text.STYLES],
+        return {"phone": self.phone_status(),
+                "update": self.update, "styles": [[k, n, sub] for k, n, sub in cf_text.STYLES],
                 "targets": [[c, core.LANGUAGE_NAME[c]] for c in core.translate_targets(lang)],
                 "engine_used": core.engine_to_load(core_config(self.cfg)),
                 "state": self.state, "message": self.message, "heard": self.last_heard, "line": self.last_line,

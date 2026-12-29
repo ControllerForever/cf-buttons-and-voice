@@ -58,6 +58,12 @@ type Status = {
   styles: [string, string, string][];
   targets: [string, string][];
   engine_used: string;
+  phone: Phone | null;
+};
+type Phone = {
+  phones: { id: string; name: string; on: boolean }[];
+  pairing: { on: boolean; digits: string | null; name: string | null; end: string | null };
+  qr: string[] | null;
 };
 type Reply<T> = { result?: T; error?: string };
 
@@ -68,6 +74,7 @@ const setButton = callable<[index: number, channel: string], Reply<boolean>>("se
 const removeButton = callable<[index: number], Reply<boolean>>("remove_button");
 const micTest = callable<[], Reply<boolean>>("mic_test");
 const tryIt = callable<[], Reply<boolean>>("try_it");
+const phoneDo = callable<[what: string, value: unknown], Reply<string | null>>("phone_do");
 const checkUpdate = callable<[], Reply<{ latest: string; url: string } | null>>("check_update");
 
 // (3.10, roldion: "an auto update feature on Decky") the loader's own install
@@ -101,6 +108,113 @@ const STATE_COLOR: Record<string, string> = {
   thinking: "#d9b25a",
   error: "#ff6b5b",
 };
+
+// (3.17) An Android phone as microphone and buttons, the same as on Windows.
+function PhoneSection({ phone }: { phone: Phone }) {
+  const [address, setAddress] = useState<string>("");
+  const [wrong, setWrong] = useState<string>("");
+  const [saidYes, setSaidYes] = useState<string | null>(null);
+  const now = phone.pairing;
+  const text = { fontSize: "13px", lineHeight: "18px" };
+  if (now.digits)
+    return (
+      <PanelSection title="Phone">
+        <PanelSectionRow>
+          <div style={{ textAlign: "center" }}>
+            <div style={text}>Does {now.name} show the same number?</div>
+            <div style={{ fontSize: "34px", lineHeight: "50px", fontWeight: 600, color: "#d9b25a" }}>
+              {now.digits.slice(0, 3)} {now.digits.slice(3)}
+            </div>
+            {saidYes === now.digits ? <div style={text}>Now press Yes on your phone too</div> : null}
+          </div>
+        </PanelSectionRow>
+        {saidYes === now.digits ? null : (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              onClick={() => {
+                setSaidYes(now.digits);
+                phoneDo("answer", true);
+              }}
+            >
+              Yes, connect it
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => phoneDo("answer", false)}>
+            No
+          </ButtonItem>
+        </PanelSectionRow>
+      </PanelSection>
+    );
+  if (now.on && phone.qr)
+    return (
+      <PanelSection title="Phone">
+        <PanelSectionRow>
+          <div style={text}>
+            <svg
+              viewBox={`-4 -4 ${phone.qr.length + 8} ${phone.qr.length + 8}`}
+              width="180"
+              height="180"
+              shapeRendering="crispEdges"
+              style={{ background: "#fff", display: "block", margin: "4px auto 10px" }}
+            >
+              <path
+                fill="#0b0e14"
+                d={phone.qr.map((row, y) => [...row].map((dot, x) => (dot === "1" ? `M${x} ${y}h1v1h-1z` : "")).join("")).join("")}
+              />
+            </svg>
+            Point your phone's camera at this to get the app (Android). Then open CF Voice on the phone: it finds your Deck by
+            itself, on the same Wi-Fi.
+          </div>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <TextField
+            label="Doesn't show up?"
+            description={wrong || "The address your phone shows"}
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            onBlur={async () => {
+              if (address.trim()) setWrong((await phoneDo("call", address)).result || "Calling...");
+            }}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => phoneDo("pair", false)}>
+            Stop looking
+          </ButtonItem>
+        </PanelSectionRow>
+      </PanelSection>
+    );
+  return (
+    <PanelSection title="Phone">
+      {phone.phones.map((p) => (
+        <PanelSectionRow key={p.id}>
+          <ButtonItem
+            label={p.name}
+            description={p.on ? "Connected" : "Open CF Voice on it and it connects by itself"}
+            onClick={() => phoneDo("forget", p.id)}
+          >
+            Remove
+          </ButtonItem>
+        </PanelSectionRow>
+      ))}
+      <PanelSectionRow>
+        <ButtonItem
+          layout="below"
+          description={phone.phones.length ? undefined : "Talk and press buttons from your Android phone."}
+          onClick={() => {
+            setWrong("");
+            phoneDo("pair", true);
+          }}
+        >
+          {phone.phones.length ? "Connect another phone" : "Connect a phone"}
+        </ButtonItem>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+}
 
 function useStatus(ms: number) {
   const [status, setStatus] = useState<Status | null>(null);
@@ -405,6 +519,8 @@ function Content() {
           />
         </PanelSectionRow>
       </PanelSection>
+
+      {status.phone ? <PhoneSection phone={status.phone} /> : null}
 
       <PanelSection title="Voice commands">
         <PanelSectionRow>

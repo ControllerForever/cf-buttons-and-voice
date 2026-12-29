@@ -7,3 +7,5 @@ __pycache__/
 *.pyc
 !steamos/build/
 steamos/build/build.log
+phone/out/
+*.keystore
