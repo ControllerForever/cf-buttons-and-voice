@@ -841,6 +841,16 @@ class ChatAlwaysCloses315(unittest.TestCase):
                 self.tap(p, cfg)
                 self.assertEqual((wow.open, wow.menu, wow.keys[-1]), (False, False, "PRESS"))
 
+    def test_phone_line_then_window(self):
+        """(3.18) A line from the phone, then its Bags button: the key goes to the game, never into chat"""
+        for style, opened in self.every():
+            with self.subTest(style=style, opened=opened):
+                wow, p, cfg = self.play(style, opened, [])
+                self.assertIsNone(p.phone_line(cfg, "/s hello"))
+                self.assertEqual((wow.open, wow.menu, len(wow.said)), (False, False, 1))
+                self.assertIsNone(p.open_window(cfg, "bags", "Bags", False))
+                self.assertEqual((wow.open, wow.text, wow.lost, wow.keys[-1]), (False, "", [], "PRESS"))
+
     def test_no_slash_key(self):
         """(a German keyboard) chat opens only once there are words: nothing heard presses nothing"""
         for style in ("classic", "im"):

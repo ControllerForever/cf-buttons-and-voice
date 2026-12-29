@@ -582,7 +582,11 @@ class Pads(threading.Thread):
             time.sleep(0.15)
         core.note("phone: typing %r" % (line,))
         self.type_line(config, line, True)
-        self.after_sending(config)
+        if slash_works(self.mapper.config):  # (3.18: chat stayed open in WoW's "IM" style, and the phone's
+            time.sleep(0.12)                  # Bags and Map keys were typed into it)
+            self.close_chat()
+        else:
+            self.after_sending(config)
         cf_voice.beep("done", config.get("talk_volume", "normal"))
         self.out.put(("overlay", line))
         return None
