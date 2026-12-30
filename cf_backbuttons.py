@@ -1738,6 +1738,7 @@ def main_window():
 
     # ================= PHONE (3.17) =================
     import cf_phone
+    import cf_web
     pf = make_page("phone", "Phone", "\uE8EA")
     link = cf_phone.Link(os.path.dirname(core.config_path()), PhoneHost(pads), core.note)
     globals_box["phone_link"] = link
@@ -1748,13 +1749,13 @@ def main_window():
         cf_ui.clear(phone_box)
         found = link.phones()
         if not found:
-            _, right = cf_ui.row(phone_box, C, "Talk and press buttons from your Android phone")
+            _, right = cf_ui.row(phone_box, C, "Talk and press buttons from your phone", "Android, iPhone or iPad")
             ttk.Button(right, text="Connect a phone", style="Accent.TButton", command=phone_connect).pack(side="right")
         for p in found:
             f, right = cf_ui.row(phone_box, C, p["name"])
             tk.Label(f.line, text="\u25cf", fg=C["grn"] if p["on"] else C["dim"], bg=C["pan"], font=("Segoe UI", 9)).pack(
                 side="left", before=f.title, padx=(0, 8))
-            label(f.line, "Connected" if p["on"] else "Open CF Voice on it and it connects by itself", fg=C["dim"],
+            label(f.line, "Connected" if p["on"] else "Open its page and it connects by itself" if p.get("web") else "Open CF Voice on it and it connects by itself", fg=C["dim"],
                   font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
             cf_ui.icon_button(right, "\uE711", lambda i=p["id"]: link.forget(i), C, C["red"], "Remove").pack(side="right")
         if found:
@@ -1765,7 +1766,7 @@ def main_window():
     phone_row = buttons_row(pf)
     phone_more = ttk.Button(phone_row, text="Connect another phone", style="Ghost.TButton", command=lambda: phone_connect())
     b = group(pf, "What it does")
-    for title, text in (("Talk", "Hold the big button on the phone and speak. The phone is the microphone"),
+    for title, text in (("Talk", "Hold the big button on the phone and speak. On an iPhone you speak with its keyboard's microphone"),
                         ("Buttons", "Invite, trade, target marks, emotes, bags, map and your own commands"),
                         ("Type", "Write a line on the phone and it goes into WoW chat")):
         f_ = tk.Frame(b, bg=C["pan"])
@@ -1780,27 +1781,52 @@ def main_window():
         link.pair()
         body = tk.Frame(inner, bg=C["bg"])
         body.pack(fill="both", expand=True)
-        shown = {"what": None}
+        shown = {"what": None, "apple": False}
 
         def fresh():
             for w in body.winfo_children():
                 w.destroy()
 
+        def kind(apple):
+            """Android or iPhone: another code, and another way in."""
+            shown["apple"], shown["what"] = apple, None
+            shown["bad"] = link.pair_web() if apple else link.pair()
+            look()
+
         def looking():
             fresh()
+            which = tk.Frame(body, bg=C["bg"])
+            which.pack(fill="x", padx=26, pady=(0, int(10 * S)))
+            for t, apple in (("Android", False), ("iPhone or iPad", True)):
+                ttk.Button(which, text=t, style="Accent.TButton" if apple == shown["apple"] else "Ghost.TButton",
+                           command=lambda a=apple: a != shown["apple"] and kind(a)).pack(side="left", padx=(0, 8))
             top_ = tk.Frame(body, bg=C["bg"])
             top_.pack(fill="x", padx=26, pady=(6, 0))
-            px, n = max(3, int(round(3.6 * S))), len(cf_phone.APP_QR)
-            side_ = (n + 8) * px
-            qr = tk.Canvas(top_, width=side_, height=side_, bg="#ffffff", highlightthickness=0, bd=0)
-            qr.pack(side="left")
-            for y, bits in enumerate(cf_phone.APP_QR):
-                for x in range(n):
-                    if bits >> (n - 1 - x) & 1:
-                        qr.create_rectangle((x + 4) * px, (y + 4) * px, (x + 5) * px, (y + 5) * px, fill="#0b0e14", width=0)
+            page_ = link.web.address() if shown["apple"] else None
+            if page_:
+                rows = cf_web.qr(page_)
+            else:
+                rows = [[bits >> (len(cf_phone.APP_QR) - 1 - x) & 1 for x in range(len(cf_phone.APP_QR))] for bits in cf_phone.APP_QR]
+            if page_ or not shown["apple"]:
+                px, n = max(3, int(round(3.6 * S))), len(rows)
+                side_ = (n + 8) * px
+                qr = tk.Canvas(top_, width=side_, height=side_, bg="#ffffff", highlightthickness=0, bd=0)
+                qr.pack(side="left")
+                for y, row_ in enumerate(rows):
+                    for x, on_ in enumerate(row_):
+                        if on_:
+                            qr.create_rectangle((x + 4) * px, (y + 4) * px, (x + 5) * px, (y + 5) * px, fill="#0b0e14", width=0)
+            else:
+                label(top_, shown["bad"] or "This PC isn't on a network. Connect it to your Wi-Fi or router first.", fg=C["gold"],
+                      font=("Segoe UI", 11), wraplength=int(620 * S)).pack(anchor="w")
+                return
             steps = tk.Frame(top_, bg=C["bg"])
             steps.pack(side="left", fill="both", expand=True, padx=(int(24 * S), 0))
-            for i, (t, more) in enumerate((("Point your phone's camera at this code", "It downloads the CF Voice app (Android 8 or newer). Have it already? Skip this."),
+            for i, (t, more) in enumerate((("If Windows asks, press Allow", "Windows wants to know once if your iPhone may reach CF Voice. Didn't ask? Go on."),
+                                           ("Point your iPhone's camera at this code", "Tap the link. A page with the talk button and all commands opens in Safari."),
+                                           ("Tap Share, then Add to Home Screen", "Now it opens like an app. This code is only for you: don't share a picture of it."))
+                                          if shown["apple"] else
+                                          (("Point your phone's camera at this code", "It downloads the CF Voice app (Android 8 or newer). Have it already? Skip this."),
                                            ("Open the file on your phone", "Android asks once if you trust it, because it isn't from the Play Store."),
                                            ("Open CF Voice on your phone", "It finds this PC by itself.")), 1):
                 f_ = tk.Frame(steps, bg=C["bg"])
@@ -1810,6 +1836,13 @@ def main_window():
                 t_.pack(side="left", fill="x", expand=True)
                 label(t_, t, font=("Segoe UI Semibold", 11), wraplength=int(360 * S)).pack(anchor="w")
                 label(t_, more, fg=C["mut"], font=("Segoe UI", 9), wraplength=int(360 * S)).pack(anchor="w")
+            if shown["apple"]:
+                card_ = group(body, "Waiting for your iPhone...")
+                label(card_, "The page doesn't open?", font=("Segoe UI Semibold", 10)).pack(anchor="w", padx=14, pady=(8, 2))
+                label(card_, "Same Wi-Fi, not the guest one, and no VPN on. Then press Start, type Allow an app through Windows Firewall, "
+                             "and tick Private and Public for CFButtonsAndVoice.", fg=C["mut"], font=("Segoe UI", 9),
+                      wraplength=int(700 * S)).pack(anchor="w", padx=14, pady=(0, 10))
+                return
             card_ = group(body, "Looking for your phone...")
             f_, right_ = cf_ui.row(card_, C, "Doesn't show up?", "The phone shows its address under Can't find your PC. This also works over Tailscale")
             at = tk.Entry(right_, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", width=18, font=("Segoe UI", 10))
@@ -1851,14 +1884,15 @@ def main_window():
             fresh()
             label(body, "\uE73E" if good else "\uE711", fg=C["grn"] if good else C["gold"], font=("Segoe MDL2 Assets", 40)).pack(pady=(int(44 * S), 12))
             label(body, "Connected" if good else "Not connected", font=("Segoe UI Semibold", 17)).pack()
-            label(body, "Hold the big button on your phone and speak." if good else
+            label(body, ("Tap the talk button on your iPhone, then the microphone on its keyboard." if shown["apple"] else
+                         "Hold the big button on your phone and speak.") if good else
                   "It was turned down. Nothing was saved." if link.pairing()["end"] == "no" else
                   "No phone answered. Is it on the same Wi-Fi (not the guest one), with CF Voice open on it and no VPN on?",
                   fg=C["mut"], font=("Segoe UI", 11), wraplength=int(620 * S)).pack(pady=(4, 18))
             f_ = tk.Frame(body, bg=C["bg"])
             f_.pack()
             if not good:
-                ttk.Button(f_, text="Try again", style="Accent.TButton", command=lambda: (link.pair(), look())).pack(side="left", padx=(0, 10))
+                ttk.Button(f_, text="Try again", style="Accent.TButton", command=lambda: kind(shown["apple"])).pack(side="left", padx=(0, 10))
             ttk.Button(f_, text="Done", style="Accent.TButton" if good else "Ghost.TButton", command=sh.destroy).pack(side="left")
 
         def look():
@@ -1870,7 +1904,7 @@ def main_window():
                 shown["what"] = want
                 {"done": lambda: finished(True), "look": looking, "no": lambda: finished(False)}.get(want, lambda: number(now))()
                 done()
-            if want == "look" and now["said"] != shown["said"]:  # (how the typed address is doing)
+            if want == "look" and not shown["apple"] and now["said"] != shown["said"]:  # (how the typed address is doing)
                 shown["said"] = now["said"]
                 shown["say"](now["said"])
 

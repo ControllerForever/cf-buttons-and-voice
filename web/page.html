@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CF Voice">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f1320">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<title>CF Voice</title>
+<style>
+:root{--ink:#0f1320;--pan:#181e2c;--pan2:#222a3b;--line:#2c3649;--text:#f0f3f8;--mut:#a9b4c6;--dim:#8391a7;--gold:#e3be72;--blue:#5cb2ff;--deep:#1e6fc2;--green:#62db95;--red:#ff7a6b;--amber:#ffb454;
+ --l:max(16px,env(safe-area-inset-left));--r:max(16px,env(safe-area-inset-right));color-scheme:dark}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:var(--ink)}
+body{font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;color:var(--text);-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+#app{position:fixed;left:0;right:0;top:0;height:100%;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);background:radial-gradient(130% 60% at 50% 0,#1d2c4d 0,#0f1320 70%)}
+header{display:flex;align-items:center;gap:12px;padding:10px var(--r) 8px var(--l)}
+#dot{width:10px;height:10px;border-radius:5px;background:var(--dim);flex:none}
+#pc{font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#how{font-size:13px;color:var(--mut)}
+#notice{margin:4px var(--r) 6px var(--l);padding:10px 14px;border-radius:14px;background:#33291a;border:1px solid #6b5226;font-size:14px}
+main{flex:1;min-height:0;position:relative}
+.page{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px var(--r) 14px var(--l)}
+#say{display:flex;flex-direction:column;overflow:hidden}
+#chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1*var(--r)) 0 calc(-1*var(--l));padding:4px var(--r) 10px var(--l);flex:none}
+#chips::-webkit-scrollbar{display:none}
+.chip{flex:none;min-height:44px;padding:0 18px;border-radius:22px;border:1px solid var(--line);background:var(--pan);color:var(--mut);font-weight:500}
+.chip.on{background:#3a4252;border-color:currentColor;color:var(--c,var(--text))}
+#log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;padding:4px 0 8px;-webkit-mask-image:linear-gradient(#0000,#000 28px);mask-image:linear-gradient(#0000,#000 28px)}
+.said{align-self:flex-start;max-width:100%;text-align:left;padding:9px 14px;border-radius:16px;background:#181e2ccc;border:1px solid var(--line);overflow-wrap:anywhere;user-select:none}
+.said small{display:block;color:var(--dim);font-size:12px}
+.said.bad small{color:var(--red)}
+#orbBox{flex:none;display:flex;flex-direction:column;align-items:center;gap:14px;padding:4px 0 16px}
+#orb{width:min(44vw,24vh,190px);aspect-ratio:1;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 50% 22%,#4c93dc,#1e5fae 62%,#174a8b);box-shadow:0 0 0 1px #9fd0ff66 inset,0 0 60px #2d7fd84d;transition:transform .12s}
+#orb:active{transform:scale(.95)}
+#orb svg{width:38%;stroke-width:1.5}
+#orbBox b{font-size:19px;font-weight:600;text-align:center}
+#orbBox span{color:var(--mut);font-size:14px;text-align:center;max-width:32ch}
+.pick{display:flex;background:var(--pan);border:1px solid var(--line);border-radius:26px;padding:4px;width:100%;max-width:420px}
+.pick button{flex:1;min-height:44px;border-radius:22px;color:var(--mut);font-weight:500}
+.pick .on{background:#2f3a52;color:var(--text)}
+#write{flex:none;display:flex;flex-direction:column;gap:10px}
+#field{position:relative;border:1px solid var(--line);background:var(--pan);border-radius:18px;padding:12px 14px 8px}
+#field:focus-within{border-color:var(--blue)}
+textarea{width:100%;height:78px;resize:none;border:0;outline:0;background:none;color:inherit;font-family:inherit;font-size:18px;line-height:1.4}
+textarea::placeholder{color:var(--dim)}
+#left{position:absolute;right:14px;bottom:6px;font-size:12px;color:var(--dim)}
+.row{display:flex;gap:10px}
+.go,.no{min-height:52px;border-radius:26px;font-weight:600;flex:1;display:flex;align-items:center;justify-content:center;gap:10px}
+.go{background:var(--blue);color:#06121f}.go:disabled{background:var(--pan2);color:var(--dim)}
+.no{background:var(--pan2);flex:none;padding:0 22px}
+.go svg{width:20px;stroke-width:2.2}
+h2{font-size:13px;font-weight:600;color:var(--gold);margin:18px 0 9px;letter-spacing:.02em}
+h2:first-child{margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:9px}
+.tile{min-height:78px;border-radius:18px;background:var(--pan);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:500;line-height:1.15;padding:8px 6px;overflow-wrap:anywhere;transition:transform .1s,background .2s,border-color .2s}
+.tile svg{width:26px;height:26px;color:var(--blue)}
+.tile.word{min-height:48px}
+.tile:active{transform:scale(.95);background:var(--pan2)}
+.tile.busy{border-color:var(--blue)}.tile.yes{border-color:var(--green);background:#1b3a2b}.tile.bad{border-color:var(--red);background:#3b2024}
+nav{display:flex;padding:8px var(--r) calc(8px + env(safe-area-inset-bottom)) var(--l);background:#0004}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:13px;font-weight:500;color:var(--dim);min-height:52px}
+nav i{width:64px;height:32px;border-radius:16px;display:grid;place-items:center}
+nav svg{width:24px}
+nav .on{color:var(--text)}nav .on i{background:#27405f;color:var(--blue)}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 66px);transform:translate(-50%,-14px);opacity:0;pointer-events:none;transition:.18s;background:#2a3448;border:1px solid #45536d;border-radius:18px;padding:12px 18px;max-width:calc(100% - 32px);width:max-content;font-size:15px;box-shadow:0 10px 30px #0008;z-index:5}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#toast.good{border-color:#3d8a60}
+#tip{display:flex;gap:12px;align-items:center;background:var(--pan);border:1px solid var(--line);border-radius:16px;padding:10px 6px 10px 14px;margin:0 var(--r) 6px var(--l);font-size:14px;color:var(--mut)}
+#tip b{color:var(--text);font-weight:600}
+#tip button{flex:none;width:44px;height:44px;display:grid;place-items:center}#tip button svg{width:18px}
+#gate{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px;padding:30px;background:var(--ink)}
+#gate p{color:var(--mut);max-width:34ch}
+#gate h1{font:bold 30px Georgia,serif}
+.keys nav,.keys #tip,.keys #orbBox{display:none}
+@media (min-width:700px){.wide main{display:grid;grid-template-columns:46% 54%}.wide .page{position:relative;inset:auto;display:flex}.wide #cmds{display:block!important;background:#0003}.wide #say{display:flex!important}.wide nav [data-tab=cmds]{display:none}}
+@media (max-height:480px){#orb{width:84px}#orbBox{gap:8px;padding-bottom:6px}#orbBox span{display:none}textarea{height:48px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+ <header><div id="dot"></div><div style="min-width:0"><div id="pc">CF Voice</div><div id="how" role="status">Connecting...</div></div></header>
+ <div id="notice" role="status" hidden></div>
+ <div id="tip" hidden><div style="flex:1"><b>Keep it as an app:</b> tap Share, then Add to Home Screen.</div><button aria-label="Close"></button></div>
+ <main>
+  <section class="page" id="say">
+   <div id="chips"></div>
+   <div id="log"></div>
+   <div id="orbBox"><button id="orb" aria-label="Talk"></button><b>Tap to talk</b><span>Then tap the microphone on your keyboard and speak</span>
+    <div class="pick" id="pick"><button data-now="0">Check first</button><button data-now="1">Just send</button></div></div>
+   <div id="write" hidden><div id="field"><textarea id="text" maxlength="255" autocapitalize="sentences" enterkeyhint="send"></textarea><div id="left"></div></div>
+    <div class="row"><button class="no" id="drop">Cancel</button><button class="go" id="send">Send</button></div></div>
+  </section>
+  <section class="page" id="cmds" hidden></section>
+ </main>
+ <nav><button data-tab="talk"><i></i>Talk</button><button data-tab="cmds"><i></i>Commands</button><button data-tab="type"><i></i>Type</button></nav>
+ <div id="toast" role="status"></div>
+ <div id="gate" hidden><h1>CF Voice</h1><p id="gateText"></p></div>
+</div>
+<script>
+"use strict"
+const ICONS=/*ICONS*/{},MARKS=/*MARKS*/{}
+const ICON={"ready check":"ready","quest log":"quests","close all":"closeall","screenshot":"shot","go afk":"afk","do not disturb":"dnd","time played":"time","clear mark":"close"}
+const COLOR={party:"#b4b5ff",group:"#b4b5ff",raid:"#ff9a3d",instance:"#ff9a3d",guild:"#5be87a",yell:"#ff6b63",target:"#ff93ff",reply:"#ff93ff"}
+const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)]
+const kept={get(k){try{return localStorage.getItem("cfv-"+k)}catch(e){return null}},set(k,v){try{localStorage.setItem("cfv-"+k,v)}catch(e){}}}
+const NS="http://www.w3.org/2000/svg"
+function svg(paths){const s=document.createElementNS(NS,"svg");s.setAttribute("viewBox","0 0 24 24");s.setAttribute("aria-hidden","true")
+ for(const [d,fill,line] of paths){if(!d)continue;const p=document.createElementNS(NS,"path");p.setAttribute("d",d);if(fill)p.setAttribute("fill",fill);if(!line)p.setAttribute("stroke","none");p.setAttribute("fill-rule","evenodd");s.append(p)}return s}
+const icon=n=>{const i=ICONS[n]||["",""];return svg([[i[0],"",1],[i[1],"currentColor"]])}
+const mark=n=>svg([[MARKS[n][2],MARKS[n][0]]])
+
+// ---- signing (Safari gives plain http pages no crypto.subtle)
+const K=[],H0=[];(()=>{const f=x=>(x-Math.floor(x))*4294967296|0;for(let n=2;K.length<64;n++){let p=1;for(let i=2;i*i<=n;i++)if(n%i==0){p=0;break}
+ if(p){if(H0.length<8)H0.push(f(Math.sqrt(n)));K.push(f(Math.cbrt(n)))}}})()
+function sha(b){const l=b.length,n=(l+72>>6)<<6,m=new Uint8Array(n),v=new DataView(m.buffer),h=H0.slice(),w=new Int32Array(64);m.set(b);m[l]=128;v.setUint32(n-4,l*8)
+ const r=(x,k)=>x>>>k|x<<32-k
+ for(let o=0;o<n;o+=64){let[a,b2,c,d,e,f,g,q]=h
+  for(let i=0;i<64;i++){if(i<16)w[i]=v.getInt32(o+i*4);else{const x=w[i-15],y=w[i-2];w[i]=w[i-16]+(r(x,7)^r(x,18)^x>>>3)+w[i-7]+(r(y,17)^r(y,19)^y>>>10)|0}
+   const t=q+(r(e,6)^r(e,11)^r(e,25))+(e&f^~e&g)+K[i]+w[i]|0,u=(r(a,2)^r(a,13)^r(a,22))+(a&b2^a&c^b2&c)|0;q=g;g=f;f=e;e=d+t|0;d=c;c=b2;b2=a;a=t+u|0}
+  ;[a,b2,c,d,e,f,g,q].forEach((x,i)=>h[i]=h[i]+x|0)}
+ const out=new Uint8Array(32),ov=new DataView(out.buffer);h.forEach((x,i)=>ov.setInt32(i*4,x));return out}
+const utf=s=>new TextEncoder().encode(s),hex=b=>[...b].map(x=>x.toString(16).padStart(2,"0")).join("")
+const join=(a,b)=>{const c=new Uint8Array(a.length+b.length);c.set(a);c.set(b,a.length);return c}
+function hmac(key,msg){const k=new Uint8Array(64);k.set(utf(key));return hex(sha(join(k.map(x=>x^92),sha(join(k.map(x=>x^54),msg)))))}
+
+// ---- the PC
+let secret=location.hash.slice(1),sid=null,n=0,rev=null,state=null,online=false,lost=0,round=0,quit=null
+if(secret)kept.set("key",secret);else if(secret=kept.get("key")||"")history.replaceState(null,"","#"+secret)  // (Add to Home Screen keeps the address)
+const me=()=>/iPad/.test(navigator.userAgent)||/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1?"iPad":/iPhone/.test(navigator.userAgent)?"iPhone":"Browser"
+async function post(m,ms,stop){const body=utf(JSON.stringify(m)),c=new AbortController(),t=setTimeout(()=>c.abort(),ms)
+ if(stop)stop.push(()=>c.abort())
+ try{const r=await fetch("/do",{method:"POST",body,headers:{"X-Sign":hmac(secret,body)},signal:c.signal,cache:"no-store"});return[r.status,await r.json().catch(()=>({}))]}finally{clearTimeout(t)}}
+const rest=ms=>new Promise(r=>setTimeout(r,ms))
+async function live(){const mine=++round;if(quit)quit.forEach(f=>f());const stop=quit=[]
+ while(mine===round&&!document.hidden){
+  try{
+   if(!sid){const[s,a]=await post({t:"hi",k:hex(sha(utf("cfv-web"+secret))).slice(0,12),name:me()},6000,stop)
+    if(mine!==round)return
+    if(s===403){kept.set("key","");return gate("This code doesn't work any more. On your PC open CF Voice, go to Phone and press Connect, then scan the new code.")}
+    if(s!==200)throw 0
+    sid=a.sid;n=0;rev=a.rev;state=a.state;gate();link(true);fill()}
+   const[s,a]=await post({t:"wait",sid,n:++n,rev},16000,stop)
+   if(mine!==round)return
+   if(s===401){sid=null;continue}
+   if(s!==200)throw 0
+   if(a.t==="state"){state=a.state;rev=a.rev;fill()}
+   link(true)
+  }catch(e){if(mine!==round)return;link(false);await rest(1200)}}}
+function link(on){if(on!==online){online=on;if(!on){lost=Date.now();setTimeout(paint,5200)}}paint()}
+async function ask(m){
+ try{for(let again=0;again<2;again++){if(!sid)break
+   const[s,a]=await post({...m,sid,n:++n},14000)
+   if(s===401){sid=null;live();await rest(700);continue}
+   return s===200?a:{t:"sorry",why:"That didn't work"}}}
+ catch(e){link(false);live();return{t:"sorry",why:"Your PC didn't answer"}}
+ return{t:"sorry",why:"Your PC isn't connected"}}
+document.addEventListener("visibilitychange",()=>document.hidden?(round++,quit&&quit.forEach(f=>f())):live())
+addEventListener("pageshow",e=>{if(e.persisted)live()});addEventListener("online",()=>live())
+
+// ---- drawing
+let tab=kept.get("tab")==="cmds"?"cmds":"talk",channel=kept.get("channel")||"group",now=kept.get("now")==="1",drawn="",toastT=0
+function gate(why){$("#gate").hidden=!why;if(why){$("#gateText").textContent=why;round++}}
+function toast(s,good){const t=$("#toast");t.textContent=s;t.className="on"+(good?" good":"");clearTimeout(toastT);toastT=setTimeout(()=>t.className="",1700+s.length*45)}
+function here(){return state&&state.device==="deck"?"Deck":"PC"}
+function paint(){const w=state&&state.wow,wait=!online&&(Date.now()-lost<5000||!state)
+ $("#pc").textContent=state?state.pc:"CF Voice"
+ $("#how").textContent=online?(w==="front"?"WoW is ready":w==="running"?"WoW is in the background":"WoW isn't open"):wait?"Connecting...":"Not connected"
+ $("#dot").style.background=online?(w==="front"?"var(--green)":"var(--amber)"):wait?"var(--dim)":"var(--red)"
+ const s=!online&&!wait?"Can't reach your "+here()+". Is CF Voice open on it, on the same Wi-Fi? If it was, scan the code on your "+here()+" again: its address may have changed.":online&&w==="running"?"WoW isn't in front on your "+here()+". Click into the game once.":online&&w==="off"?"WoW isn't open on your "+here()+".":""
+ $("#notice").hidden=!s;if($("#notice").textContent!==s)$("#notice").textContent=s}
+function make(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function fill(){paint();const want=JSON.stringify([state.buttons,state.channels]);if(want===drawn)return;drawn=want
+ const chips=$("#chips");chips.replaceChildren()
+ const order=["group","party","say","raid","guild"],list=[...state.channels].sort((a,b)=>(order.indexOf(a.id)+99)%99-(order.indexOf(b.id)+99)%99)
+ if(!list.some(c=>c.id===channel))channel=list[0].id
+ for(const c of list){const b=make("button","chip",name(c.id));b.dataset.id=c.id;b.style.setProperty("--c",COLOR[c.id]||"#f0f3f8")
+  b.onpointerdown=e=>{if(document.activeElement===$("#text"))e.preventDefault()}  // (the keyboard stays)
+  b.onclick=()=>{channel=c.id;kept.set("channel",channel);pickChip()};chips.append(b)}
+ pickChip()
+ const p=$("#cmds"),at=p.scrollTop;p.replaceChildren()
+ for(const g of state.buttons){p.append(make("h2","",g.name));const grid=make("div","grid")
+  for(const it of g.items){const b=make("button","tile"),m=it.id.replace("mark ","")
+   if(MARKS[m]&&it.id!==m)b.append(mark(m));else if(g.id==="own")b.append(icon("own"));else if(ICONS[ICON[it.id]||it.id]&&g.id!=="emotes")b.append(icon(ICON[it.id]||it.id));else b.classList.add("word")
+   b.append(make("span","",it.name));if(it.does)b.title=it.does
+   b.onclick=async()=>{if(b.classList.contains("busy"))return;b.classList.add("busy");const a=await ask({t:"press",id:it.id});b.classList.remove("busy")
+    const ok=a.t==="done";b.classList.add(ok?"yes":"bad");setTimeout(()=>b.classList.remove("yes","bad"),700);if(!ok)toast(a.why)}
+   grid.append(b)}
+  p.append(grid)}
+ p.scrollTop=at}
+function pickChip(){for(const b of all(".chip")){const on=b.dataset.id===channel;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on)}}
+function go(t){tab=t;kept.set("tab",t);const w=innerWidth>=700;$("#app").classList.toggle("wide",w)
+ $("#say").hidden=t==="cmds"&&!w;$("#cmds").hidden=t!=="cmds"&&!w
+ for(const b of all("nav button"))b.classList.toggle("on",b.dataset.tab===(w&&t==="cmds"?"talk":t))
+ writing(t==="type"||t==="talk"&&!!box.value.trim())}
+function writing(on){$("#write").hidden=!on;$("#orbBox").hidden=on
+ $("#text").placeholder=tab==="type"?"Write a line for chat":"Tap the microphone on your keyboard and speak"
+ $("#drop").hidden=tab==="type";count()}
+
+// ---- a line
+const box=$("#text");let quiet=0,sending=false
+function count(){const l=box.value.length;$("#left").textContent=l>180?255-l:"";$("#send").disabled=!box.value.trim()||sending}
+box.oninput=()=>{count();clearTimeout(quiet);if(tab!=="type"&&now&&box.value.trim())quiet=setTimeout(send,2000)}  // (Just send: 2 s without a new word)
+box.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();send()}}
+box.onblur=()=>setTimeout(()=>{if(tab!=="type"&&!box.value.trim()&&document.activeElement!==box)writing(false)},150)
+$("#orb").onclick=()=>{writing(true);box.focus()}
+$("#drop").onclick=()=>{clearTimeout(quiet);box.value="";box.blur();writing(false)}
+$("#send").onclick=()=>send()
+async function send(){clearTimeout(quiet);const text=box.value.trim();if(!text||sending)return
+ const talk=tab!=="type";sending=true;count()
+ if(talk)box.blur()  // (ends the dictation, or it would put the words back)
+ const a=await ask({t:talk?"said":"line",channel,text});sending=false
+ const ok=talk?a.sent===true:a.t==="done"
+ if(ok){if(box.value.trim()===text)box.value="";if(talk&&!box.value)writing(false)
+  const what=a.kind==="window"?a.name:a.kind==="command"?text:a.text||text;note(what,a.kind==="window"?"Opened":a.kind==="command"?"Command":name(a.channel||channel),text,COLOR[a.channel||channel])}
+ else if(a.kind==="none"){box.value="";if(talk)writing(false);toast("Cancelled")}
+ else toast(a.why||"That didn't work")
+ count()}
+const name=id=>id==="group"?"Group":id==="default"?"Current chat":((state&&state.channels||[]).find(c=>c.id===id)||{name:"Chat"}).name
+function note(text,where,again,color){const b=make("button","said");const s=make("small","",where);b.append(s,document.createTextNode(text));if(color&&where!=="Command"&&where!=="Opened")b.style.color=color
+ b.onclick=()=>{writing(true);box.value=again;count();box.focus()};$("#log").append(b);while($("#log").children.length>12)$("#log").firstChild.remove();$("#log").scrollTop=1e6}
+
+// ---- setting up
+$("#orb").append(icon("mic"));$("#tip button").append(icon("close"));$("#send").prepend(icon("send"))
+for(const[t,i]of[["talk","mic"],["cmds","grid"],["type","type"]])$("[data-tab="+t+"] i").append(icon(i))
+for(const b of all("nav button"))b.onclick=()=>go(b.dataset.tab)
+const picked=()=>all("#pick button").forEach(b=>{const on=(b.dataset.now==="1")===now;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on)})
+all("#pick button").forEach(b=>b.onclick=()=>{now=b.dataset.now==="1";kept.set("now",now?"1":"0");picked()});picked()
+if(!navigator.standalone&&!matchMedia("(display-mode:standalone)").matches&&!kept.get("tip")&&me()!=="Browser")$("#tip").hidden=false
+$("#tip button").onclick=()=>{$("#tip").hidden=true;kept.set("tip","1")}
+const vv=window.visualViewport
+function fit(){if(vv){$("#app").style.height=vv.height+"px";$("#app").style.top=vv.offsetTop+"px";$("#app").classList.toggle("keys",document.activeElement===box&&vv.height<innerHeight*.8)}}
+if(vv){vv.addEventListener("resize",fit);vv.addEventListener("scroll",fit)}
+box.addEventListener("focus",()=>setTimeout(fit,50));box.addEventListener("blur",()=>setTimeout(fit,50))
+let wideNow=innerWidth>=700;addEventListener("resize",()=>{if(innerWidth>=700!==wideNow){wideNow=!wideNow;go(tab)}})
+go(tab);fit()
+if(secret)live();else gate("On your PC open CF Voice, go to Phone and press Connect a phone. Then scan the code there with your camera.")
+</script>
+</body>
+</html>

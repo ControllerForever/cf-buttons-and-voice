@@ -1,7 +1,7 @@
 """CF Voice on a phone (3.17, Diail): the phone is a microphone and a set of buttons for the game on this PC.
 
 The PC always calls the phone, never the other way round: nothing here listens for connections, so Windows
-has no firewall question to ask and nobody can reach this app from outside.
+has no firewall question to ask and nobody can reach this app from outside. (An iPhone is different: cf_web.)
 
   finding    every 1.5 s, while a phone is wanted: a short "is anyone there" to everyone on this network (UDP).
              A phone with the app open answers with its port. (A typed address skips this.)
@@ -212,6 +212,52 @@ def understood(config, text, channel):
     return {"kind": "line", "channel": where or channel, "text": words}
 
 
+def known_channel(channel):
+    import cf_backbuttons_core as core
+    return channel if channel in core.CHANNEL_PREFIX else "default"
+
+
+def state_of(link):
+    """What the phone shows: the game, the buttons, the channels."""
+    import cf_backbuttons_core as core
+    s = link.host.state()
+    return {"t": "state", "pc": link.name, "version": core.VERSION, "wow": s["wow"], "engine": s["engine"],
+            "language": s.get("language", ""), "device": s.get("device", "pc"),
+            "buttons": buttons(s.get("own") or ()),
+            "channels": [{"id": k, "name": n} for k, n, _ in core.CHANNELS]}
+
+
+def do(host, m):
+    """A button or a line -> what to tell the phone. m["n"]: the phone's own number for it, given back."""
+    if m["t"] == "press":
+        got = pressed(str(m.get("id")), host.state().get("own") or ())
+        if got is None:
+            why = "That button isn't there any more"
+        elif got[0] == "window":
+            why = host.window(got[1], got[2])
+        else:
+            why = host.line(got[1])
+    else:
+        line = channel_line(m.get("channel"), m.get("text"))
+        why = host.line(line) if line else "Nothing to send"
+    return {"t": "done", "n": m.get("n")} if why is None else {"t": "sorry", "n": m.get("n"), "why": why, "of": m["t"]}
+
+
+def heard(host, text, channel, checking):
+    """What was said -> what to tell the phone. Not checking first: it's done right away."""
+    got = understood(host.config(), text, channel)
+    why = None
+    if got["kind"] == "window":  # (nothing to check: it only opens)
+        why = host.window(got["what"], got["name"])
+        got["sent"] = why is None
+    elif got["kind"] in ("line", "command") and not checking:
+        why = host.line(channel_line(got.get("channel"), got["text"]))
+        got["sent"] = why is None
+    if why:
+        got["why"] = why
+    return dict(got, t="heard")
+
+
 # ---- calling for phones ----
 def _callers():
     """[(socket, address to call)], one for each network this device is on."""
@@ -284,8 +330,10 @@ class Link:
         self.wake = threading.Event()
         self.thread = None
         self.data = self._load()
+        import cf_web
+        self.web = cf_web.Web(self)  # (an iPhone: a page in Safari)
 
-    # -- what's kept: phones.json (no secret in it, only its fingerprint) and this PC's key
+    # -- what's kept: phones.json (an Android phone's secret only as its fingerprint; a page's own, it signs with it) and this PC's key
     def _path(self, name):
         return os.path.join(self.folder, name)
 
@@ -294,9 +342,10 @@ class Link:
             with open(self._path("phones.json"), encoding="utf-8") as f:
                 data = json.load(f)
             phones = [p for p in data["phones"] if isinstance(p.get("id"), str) and isinstance(p.get("secret"), str)]
-            return {"id": str(data["id"]), "phones": phones}
+            web = [p for p in data.get("web") or [] if isinstance(p.get("id"), str) and isinstance(p.get("secret"), str)]
+            return {"id": str(data["id"]), "phones": phones, "web": web}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return {"id": secrets.token_hex(8), "phones": []}
+            return {"id": secrets.token_hex(8), "phones": [], "web": []}
 
     def _save(self):
         os.makedirs(self.folder, exist_ok=True)
@@ -335,7 +384,8 @@ class Link:
     def phones(self):
         """[{"id", "name", "on": connected}]"""
         with self.lock:
-            return [{"id": p["id"], "name": p.get("name") or "Phone", "on": p["id"] in self.sessions} for p in self.data["phones"]]
+            return [{"id": p["id"], "name": p.get("name") or "Phone", "on": p["id"] in self.sessions} for p in self.data["phones"]] + [
+                {"id": p["id"], "name": p.get("name") or "iPhone", "on": self.web.is_on(p["id"]), "web": True} for p in self.data["web"]]
 
     def pairing(self):
         """{"on", "digits", "name", "end"} for the "Connect a phone" page."""
@@ -353,6 +403,7 @@ class Link:
                 self.pair_end = None
         if asking:
             asking.close("closed")
+        self.web.pair(False)
         self.start()
         self.wake.set()
 
@@ -363,7 +414,26 @@ class Link:
         if asking:
             asking.answer(yes)
 
+    def pair_web(self):
+        """An iPhone or iPad instead: puts up the code for the page. Returns None, or why it can't."""
+        import cf_web
+        self.pair()
+        why = self.web.pair(True)
+        if why is None:
+            with self.lock:
+                self.pair_until = time.time() + cf_web.PAIR_FOR
+        return why
+
+    def came_in(self, name):
+        """A page used the code (from cf_web)."""
+        with self.lock:
+            self.pair_until, self.pair_end = 0, "done"
+            self._save()
+        self.log("web: %s is connected" % name)
+        self.host.changed()
+
     def forget(self, phone_id):
+        self.web.forget(phone_id)
         with self.lock:
             self.data["phones"] = [p for p in self.data["phones"] if p["id"] != phone_id]
             self._save()
@@ -433,6 +503,8 @@ class Link:
     # -- life
     def start(self):
         """Runs from the first phone on; before that nothing is sent at all."""
+        if self.data["web"] and not self.stopping:
+            self.web.start()
         with self.lock:
             if self.stopping or self.thread is not None or not (self.data["phones"] or time.time() < self.pair_until):
                 return
@@ -441,6 +513,7 @@ class Link:
 
     def stop(self):
         self.stopping = True
+        self.web.stop()
         self.wake.set()
         with self.lock:
             all_ = list(self.sessions.values()) + ([self.asking] if self.asking else [])
@@ -677,12 +750,7 @@ class Session:
             pass
 
     def tell_state(self, always=False):
-        import cf_backbuttons_core as core
-        s = self.link.host.state()
-        state = {"t": "state", "pc": self.link.name, "version": core.VERSION, "wow": s["wow"], "engine": s["engine"],
-                 "language": s.get("language", ""), "device": s.get("device", "pc"),
-                 "buttons": buttons(s.get("own") or ()),
-                 "channels": [{"id": k, "name": n} for k, n, _ in core.CHANNELS]}
+        state = state_of(self.link)
         if always or state != self.last_state:
             self.last_state = state
             self.send(state)
@@ -802,7 +870,6 @@ class Session:
             self._got(got)
 
     def _got(self, m):
-        import cf_backbuttons_core as core
         t = m.get("t")
         if t == "ping":
             return
@@ -817,7 +884,7 @@ class Session:
         if t == "talk":
             if self.talking:
                 return
-            self.channel = m.get("channel") if m.get("channel") in core.CHANNEL_PREFIX else "default"
+            self.channel = known_channel(m.get("channel"))
             self.checking = m.get("check") is not False
             why = self.link.host.talk_start()
             self.talking = why is None
@@ -849,29 +916,7 @@ class Session:
                     self.send({"t": "sorry", "why": "Something went wrong on your PC", "of": "line"})
 
     def _do(self, m):
-        ask = m.get("n")  # (the phone's own number for it, given back)
-        if m["t"] == "press":
-            got = pressed(str(m.get("id")), self.link.host.state().get("own") or ())
-            if got is None:
-                why = "That button isn't there any more"
-            elif got[0] == "window":
-                why = self.link.host.window(got[1], got[2])
-            else:
-                why = self.link.host.line(got[1])
-        else:
-            line = channel_line(m.get("channel"), m.get("text"))
-            why = self.link.host.line(line) if line else "Nothing to send"
-        self.send({"t": "done", "n": ask} if why is None else {"t": "sorry", "n": ask, "why": why, "of": m["t"]})
+        self.send(do(self.link.host, m))
 
     def _heard(self, text, channel, checking):
-        got = understood(self.link.host.config(), text, channel)
-        why = None
-        if got["kind"] == "window":  # (nothing to check: it only opens)
-            why = self.link.host.window(got["what"], got["name"])
-            got["sent"] = why is None
-        elif got["kind"] in ("line", "command") and not checking:
-            why = self.link.host.line(channel_line(got.get("channel"), got["text"]))
-            got["sent"] = why is None
-        if why:
-            got["why"] = why
-        self.send(dict(got, t="heard"))
+        self.send(heard(self.link.host, text, channel, checking))

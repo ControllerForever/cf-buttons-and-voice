@@ -231,11 +231,16 @@ class Service:
 
     def phone_status(self):
         import cf_phone
+        import cf_web
         if self.phone is None:
             return None
         now = self.phone.pairing()
         looking = now["on"] and not now["digits"]
-        return {"phones": self.phone.phones(), "pairing": now,
+        page = self.phone.web.address() if looking else None  # (an iPhone: the code is the page itself)
+        if page:
+            return {"phones": self.phone.phones(), "pairing": now, "apple": True,
+                    "qr": ["".join("1" if on else "0" for on in row) for row in cf_web.qr(page)]}
+        return {"phones": self.phone.phones(), "pairing": now, "apple": False,
                 "qr": [format(row, "0%db" % len(cf_phone.APP_QR)) for row in cf_phone.APP_QR] if looking else None}
 
     def phone_do(self, what, value=None):
@@ -244,6 +249,8 @@ class Service:
             return "The phone connection didn't start"
         if what == "pair":
             self.phone.pair(bool(value))
+        elif what == "web":
+            return self.phone.pair_web()
         elif what == "answer":
             self.phone.answer(bool(value))
         elif what == "forget":

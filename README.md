@@ -11,7 +11,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 
 **Steam Deck / SteamOS:** the same app as a Decky Loader plugin, **CF Voice** - same languages, engines and settings, same version number (both update together). Install: [steamos/README.md](steamos/README.md).
 
-**Android phone** (3.17): an app that talks and presses buttons for you in WoW on your PC or Steam Deck. See [Your phone](#your-phone).
+**Your phone:** an Android app, or a page for iPhone and iPad, that talks and presses buttons for you in WoW on your PC or Steam Deck. See [Your phone](#your-phone).
 
 ## Quick start (voice)
 
@@ -76,6 +76,7 @@ An Android phone (Android 8 or newer) as a microphone and a set of buttons for W
 
 - **Talk:** hold the big button and speak. Your words come up to check first; **Just send** skips that. Slide your finger away to throw it out. Settings has **Tap to talk**.
 - **Commands:** one tap, one action. Hold a button to make it a favourite. Your own commands from My commands are there too.
+- **iPhone or iPad:** pick **iPhone or iPad** under **Connect a phone** and point the camera at the code. It opens a page in Safari with the same buttons; **Share > Add to Home Screen** keeps it as an app. To talk, tap the talk button and then the microphone on the keyboard. Windows may ask once if CF Voice may be reached: press **Allow**. The page comes from your own PC and only works on your own network. Every tap is signed with the key in that code, so nobody else on the network can press anything, but what you send isn't hidden from people on the same Wi-Fi (the Android app does encrypt it).
 - **Doesn't show up?** Guest Wi-Fi often keeps devices apart. Type the address the phone shows on your PC (also for Tailscale and the like).
 - **Private:** the phone and your PC talk to each other directly, encrypted, and nothing goes over the internet. Your PC turns the speech into text, as always. Only phones you said Yes to can do anything, and only what's on their buttons or a line of chat.
 - WoW must be the window in front on your PC.

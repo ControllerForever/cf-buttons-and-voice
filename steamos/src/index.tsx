@@ -61,8 +61,9 @@ type Status = {
   phone: Phone | null;
 };
 type Phone = {
-  phones: { id: string; name: string; on: boolean }[];
+  phones: { id: string; name: string; on: boolean; web?: boolean }[];
   pairing: { on: boolean; digits: string | null; name: string | null; end: string | null; said?: string | null };
+  apple?: boolean;
   qr: string[] | null;
 };
 type Reply<T> = { result?: T; error?: string };
@@ -165,10 +166,12 @@ function PhoneSection({ phone }: { phone: Phone }) {
                 d={phone.qr.map((row, y) => [...row].map((dot, x) => (dot === "1" ? `M${x} ${y}h1v1h-1z` : "")).join("")).join("")}
               />
             </svg>
-            Point your phone's camera at this to get the app (Android). Then open CF Voice on the phone: it finds your Deck by
-            itself, on the same Wi-Fi.
+            {phone.apple
+              ? "Point your iPhone's camera at this and tap the link, on the same Wi-Fi. In Safari, tap Share, then Add to Home Screen. This code is only for you."
+              : "Point your phone's camera at this to get the app (Android). Then open CF Voice on the phone: it finds your Deck by itself, on the same Wi-Fi."}
           </div>
         </PanelSectionRow>
+        {phone.apple ? null : (
         <PanelSectionRow>
           <TextField
             label="Doesn't show up?"
@@ -180,6 +183,7 @@ function PhoneSection({ phone }: { phone: Phone }) {
             }}
           />
         </PanelSectionRow>
+        )}
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={() => phoneDo("pair", false)}>
             Stop looking
@@ -193,7 +197,7 @@ function PhoneSection({ phone }: { phone: Phone }) {
         <PanelSectionRow key={p.id}>
           <ButtonItem
             label={p.name}
-            description={p.on ? "Connected" : "Open CF Voice on it and it connects by itself"}
+            description={p.on ? "Connected" : p.web ? "Open its page and it connects by itself" : "Open CF Voice on it and it connects by itself"}
             onClick={() => phoneDo("forget", p.id)}
           >
             Remove
@@ -203,13 +207,22 @@ function PhoneSection({ phone }: { phone: Phone }) {
       <PanelSectionRow>
         <ButtonItem
           layout="below"
-          description={phone.phones.length ? undefined : "Talk and press buttons from your Android phone."}
+          description={phone.phones.length ? undefined : "Talk and press buttons from your phone."}
           onClick={() => {
             setWrong("");
             phoneDo("pair", true);
           }}
         >
-          {phone.phones.length ? "Connect another phone" : "Connect a phone"}
+          {phone.phones.length ? "Connect another Android phone" : "Connect an Android phone"}
+        </ButtonItem>
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ButtonItem
+          layout="below"
+          description={wrong || undefined}
+          onClick={async () => setWrong((await phoneDo("web", true)).result || "")}
+        >
+          Connect an iPhone or iPad
         </ButtonItem>
       </PanelSectionRow>
     </PanelSection>
