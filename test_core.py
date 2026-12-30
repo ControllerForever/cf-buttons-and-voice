@@ -220,6 +220,7 @@ class Core(unittest.TestCase):
             self.assertEqual((c["talks"], c["talk_open_chat"], c["talk_send"], c["talk_model"]), ([], True, False, "tiny.en"),
                              "to start: no talk button, opens chat, doesn't send, fastest")
             self.assertEqual((c["talk_always"], c["talk_volume"], c["talk_overlay"]), (False, "normal", True), "not always listening; cues and words on")
+            self.assertEqual(c["talk_toggle"], False, "hold to talk to start")
             self.assertEqual(c["talk_grace"], 2, "two seconds to cancel before a line is sent")
             with open(path, "w", encoding="utf-8") as f:
                 f.write('{"talk_grace": 99}')

@@ -189,7 +189,7 @@ RANKING = {
     "ja": {"large-v3-turbo": (10.4, 5.09), "moonshine-ja": (11.9, 0.27), "medium": (12.4, 2.84), "small": (15.5, 1.28)},
 }
 # One version for the Windows app and the Steam Deck plugin: both update together (owner 12-16)
-VERSION = "3.19"
+VERSION = "3.20"
 
 
 class WaitingLine:
@@ -246,6 +246,36 @@ class TapOrHold:
             return False
         timer.cancel()
         return True
+
+
+class Latch:
+    """(3.20, lucidquasar) "Press once to start, again to stop": listening goes on after the button is let go.
+    Forgotten, it doesn't listen forever: forgotten() runs after LIMIT, and off() is None from then on."""
+    LIMIT = 60  # seconds (WoW's chat box is full long before)
+
+    def __init__(self):
+        self.lock, self.timer, self.channel, self.at = threading.Lock(), None, None, None
+
+    def on(self, channel, forgotten):
+        def fire():
+            with self.lock:
+                if self.timer is not timer:
+                    return  # (stopped just now)
+            forgotten()
+        timer = threading.Timer(self.LIMIT, fire)
+        timer.daemon = True
+        with self.lock:
+            self.timer, self.channel, self.at = timer, channel, time.monotonic()
+        timer.start()
+
+    def off(self):
+        """The channel it was listening for, or None when it wasn't."""
+        with self.lock:
+            channel, timer = self.channel, self.timer
+            self.timer = self.channel = self.at = None
+        if timer is not None:
+            timer.cancel()
+        return channel
 
 
 def slash_code(user32):
@@ -744,6 +774,7 @@ def load_config(path=None):
             "talk_open_chat": data.get("talk_open_chat") is not False,
             "talk_send": data.get("talk_send") is True,
             "talk_close": data.get("talk_close") is True,
+            "talk_toggle": data.get("talk_toggle") is True,  # (3.20: press once to start, again to stop)
             "talk_model": data.get("talk_model") if data.get("talk_model") in MODELS else "tiny.en",
             "talk_language": data.get("talk_language") if data.get("talk_language") in LANGUAGE_NAME else "en",
             # (10-24: WoW words - the engines learn the game's names and slang,

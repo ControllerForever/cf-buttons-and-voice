@@ -304,6 +304,7 @@ class Settings(unittest.TestCase):
         s.cfg = {"enabled": True, "buttons": [{"combo": ["L1"]}, {"combo": ["L1", "R1"]}]}
         s.capture, s.talking, pressed = None, None, []
         s.combos = [d.Combo(["L1"]), d.Combo(["L1", "R1"])]
+        s.latch = svc.core.Latch()
         s.press = lambda i: (pressed.append(i), setattr(s, "talking", (i, "x", True)))
         s.release = lambda: setattr(s, "talking", None)
         s.on_held({"L1", "R1"})
@@ -335,6 +336,7 @@ class PressAgainToSend(unittest.TestCase):
         s.capture = s.talking = s.pending = None
         s.cf_voice = mock.Mock()
         s.cancel_until, s.waiting, s.tap_or_hold = 0, svc.core.WaitingLine(), svc.core.TapOrHold()
+        s.latch = svc.core.Latch()
         s.combos = [d.Combo(["L4"])]
         s.jobs, s.starts = [], 0
 
@@ -345,6 +347,8 @@ class PressAgainToSend(unittest.TestCase):
 
             def stop(self, done):
                 done(words.pop(0))
+
+            cancel = mock.Mock()
 
         s.voice = Voice()
         names = {("open",): "enter", ("close",): "escape"}  # ("words" only does something without a / key)
@@ -366,6 +370,41 @@ class PressAgainToSend(unittest.TestCase):
         self.assertEqual(s.starts, 1)
         self.tap(s)
         self.assertEqual(s.jobs[3:], ["enter", "paste"])
+
+    def test_press_once_to_start_again_to_stop(self):
+        s = self.service(["hello", "again"])
+        s.cfg.update(toggle=True)
+        self.tap(s)
+        self.assertEqual((s.jobs, s.starts), (["enter"], 1))  # (still listening)
+        self.tap(s)
+        self.assertEqual((s.jobs, s.talking), (["enter", "paste"], None))
+        self.tap(s)
+        self.assertEqual((s.jobs[2:], s.starts), (["enter"], 1))  # (sends the waiting line)
+        self.tap(s)
+        self.tap(s, "B")
+        self.assertEqual((s.jobs[3:], s.talking, s.voice.cancel.call_count), (["enter"], None, 1))
+        self.tap(s)
+        self.assertEqual(s.starts, 3)
+
+    def test_press_once_with_a_combo(self):
+        s = self.service(["hello"])
+        s.cfg.update(toggle=True, buttons=[{"combo": ["L1"]}, {"combo": ["L1", "R1"]}])
+        s.combos = [d.Combo(["L1"]), d.Combo(["L1", "R1"])]
+        s.on_held({"L1"})
+        s.on_held({"L1", "R1"})  # (the rest of one press, not a second one)
+        self.assertEqual((s.jobs, s.starts), (["enter"], 1))
+        s.on_held(set())
+        s.on_held({"L1"})
+        self.assertEqual(s.jobs, ["enter", "paste"])
+
+    def test_press_once_forgotten(self):
+        s = self.service(["hello"])
+        s.cfg.update(toggle=True)
+        s.latch.LIMIT = 0.05
+        with mock.patch.dict(sys.modules, deck_inject=mock.Mock(wow_in_front=lambda: True)):
+            self.tap(s)
+            time.sleep(0.3)
+        self.assertEqual((s.jobs, s.talking, s.voice.cancel.call_count), (["enter", "escape"], None, 1))
 
     def test_sent_by_hand(self):
         s = self.service(["hello", "again"])

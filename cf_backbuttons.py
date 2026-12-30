@@ -39,6 +39,8 @@ class Pads(threading.Thread):
         self.pending_send = None  # a line waiting its grace period before Enter
         self.pending_line = ""
         self.tap_or_hold = core.TapOrHold()
+        self.latch = core.Latch()  # (3.20: listening since a press, until the next one)
+        self.skip_up = False  # (the release of the press that ended it)
         self.waiting = core.WaitingLine()  # a line left in chat: the next talk press sends it
         self.chat_keys_from = None  # (the waiting line whose Enter / Escape presses are being read)
         self.opening = None  # (3.15: the thread that is opening chat right now)
@@ -203,14 +205,18 @@ class Pads(threading.Thread):
                 self.talk(config, False, talk.get("channel", "default"))
 
     def watch_chat_keys(self, user32):
-        """While a line waits in chat: Enter or Escape pressed by hand means it's sent or gone."""
-        at = self.waiting.at
+        """While a line waits in chat: Enter or Escape pressed by hand means it's sent or gone.
+        (3.20) Listening after one press: Escape cancels it."""
+        at = self.waiting.at or self.latch.at
         if at is None:
             return
         # (bit 1: pressed since the last look, so a quick tap isn't missed)
         pressed = [user32.GetAsyncKeyState(vk) & 0x8001 for vk in (0x0D, 0x1B)]
         if self.chat_keys_from != at:
             self.chat_keys_from = at  # (the first look only forgets older presses, our own Enter too)
+        elif self.latch.at is not None:
+            if pressed[1]:
+                self.cancel_listening()
         elif any(pressed):
             self.waiting.clear()
 
@@ -319,7 +325,8 @@ class Pads(threading.Thread):
             if pad == "a":
                 self.waiting.clear()  # (sent by hand)
             elif pad == "b" and not (dev.get("lt") or dev.get("rt")):
-                self.throw_away(by_b=True)
+                if not self.cancel_listening():
+                    self.throw_away(by_b=True)
             elif not down and self.b_letters and dev["by_index"].get(button) == "b":
                 letters, self.b_letters = self.b_letters, 0
                 self.chat_work(lambda: (time.sleep(0.1), self.delete_line(letters)))
@@ -357,6 +364,22 @@ class Pads(threading.Thread):
             self.delete_line(core.erase_count(line))
         self.out.put(("overlay", "(cancelled)"))
         return True
+
+    def cancel_listening(self, close=False):
+        """(3.20) Listening since one press: stopped, and nothing is typed. B and Escape close chat in WoW by
+        themselves; close=True does it here. True = it was listening."""
+        if self.latch.off() is None:
+            return False
+        self.voice.cancel()
+        core.note("talk button: listening cancelled")
+        if close and self.mapper.config.get("talk_open_chat", True) and not self.late and wow_in_front():
+            self.chat_work(self.close_chat)
+        self.out.put(("overlay", "(cancelled)"))
+        return True
+
+    def forgotten(self):
+        core.note("talk button: no second press in %d s" % self.latch.LIMIT)
+        self.cancel_listening(close=True)
 
     def delete_line(self, letters):
         if wow_in_front():  # (never Backspaces in another window)
@@ -456,10 +479,22 @@ class Pads(threading.Thread):
     def talk(self, config, down, channel="default"):
         """Hold: chat opens (Enter) and the mic listens. Let go: the words
         go in (with the button's channel, or the one said first), and are
-        sent if chosen; nothing heard, or "cancel", closes chat."""
+        sent if chosen; nothing heard, or "cancel", closes chat.
+        (3.20) "Press once to start, again to stop": the second press is the letting go."""
         import cf_voice
         open_chat = config.get("talk_open_chat", True)
+        latched = None
         if down:
+            latched = self.latch.off()
+            self.skip_up = latched is not None
+        elif self.skip_up:
+            self.skip_up = False
+            return
+        elif self.latch.channel is not None:
+            return  # (it goes on listening)
+        if latched is not None:
+            channel = latched
+        elif down:
             # (a tap while a line waits to be sent: the line is thrown away)
             if self.pending_send is not None:
                 self.throw_away()
@@ -487,12 +522,17 @@ class Pads(threading.Thread):
                 elif open_chat:
                     self.chat_work(self.start_chat)  # (on its own: it waits for WoW, and the controller shouldn't)
                 cf_voice.beep("start", config.get("talk_volume", "normal"))
-                self.out.put(("talk", "Listening... (%s)" % core.CHANNEL_LABEL.get(channel, channel)))
+                says = "Listening... (%s)" % core.CHANNEL_LABEL.get(channel, channel)
+                if config.get("talk_toggle"):
+                    self.latch.on(channel, self.forgotten)
+                    self.out.put(("talk", says + "   press again when you're done", self.latch.LIMIT + 1))
+                else:
+                    self.out.put(("talk", says))
             return
 
-        if time.time() < getattr(self, "cancel_until", 0):
+        if latched is None and time.time() < getattr(self, "cancel_until", 0):
             return  # (the release of the cancelling tap)
-        if self.tap_or_hold.up() and self.waiting.take():
+        if latched is None and self.tap_or_hold.up() and self.waiting.take():
             core.note("talk button tapped: sending the line waiting in chat")
             self.send("ENTER", None)
             self.after_sending(config)
@@ -1357,6 +1397,7 @@ def main_window():
     send_var = tk.BooleanVar(value=config.get("talk_send", False))
     close_var = tk.BooleanVar(value=config.get("talk_close", False))
     always_var = tk.BooleanVar(value=config.get("talk_always", False))
+    toggle_var = tk.BooleanVar(value=config.get("talk_toggle", False))
     overlay_var = tk.BooleanVar(value=config.get("talk_overlay", True))
     wowonly_var = tk.BooleanVar(value=config.get("talk_wow_only", False))
     letters_var = tk.BooleanVar(value=config.get("talk_letters", False))
@@ -1371,6 +1412,7 @@ def main_window():
         config["talk_marks"], config["talk_letters"] = bool(marks_var.get()), bool(letters_var.get())
         config["talk_commands"], config["talk_send_commands"] = bool(commands_var.get()), bool(now_var.get())
         config["talk_always"], config["talk_overlay"] = bool(always_var.get()), bool(overlay_var.get())
+        config["talk_toggle"] = bool(toggle_var.get())
         save()
         voice.set_always(config["talk_always"] and not pads.asleep, config.get("talk_mic"))
         if not config["talk_overlay"]:
@@ -1451,7 +1493,8 @@ def main_window():
     mic_box.pack(side="right", padx=(0, 8))
 
     b = group(pv, "Listening")
-    toggles(b, [("Always listening", always_var, "Catches the first word. Best with a wired / USB mic.")])
+    toggles(b, [("Press once to start, again to stop", toggle_var, "No holding while you speak. B or Escape cancels"),
+                ("Always listening", always_var, "Catches the first word. Best with a wired / USB mic.")])
     _, right = cf_ui.row(b, C, "Beep volume", "The sound when it starts listening and when your words are in")
 
     def volume_changed(*_):
@@ -2644,6 +2687,8 @@ def main_window():
         if awake == was:
             return
         pads.asleep = not awake
+        if not awake:
+            pads.cancel_listening()
         if awake:
             if was is None:
                 return  # (starting awake: the mic and virtual controller start as usual)
@@ -3004,7 +3049,7 @@ def main_window():
                     pick_channel(guid, device, button, label, kind, mods)
                 elif msg[0] == "talk":
                     heard_var.set(msg[1])
-                    strip.show(msg[1], 30)
+                    strip.show(msg[1], msg[2] if len(msg) > 2 else 30)
                 elif msg[0] == "overlay":
                     strip.show(msg[1], 2.5)
                 elif msg[0] == "phone":

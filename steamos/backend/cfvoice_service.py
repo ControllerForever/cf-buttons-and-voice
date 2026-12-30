@@ -28,7 +28,7 @@ import cf_backbuttons_core as core  # noqa: E402
 GRACES = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5]
 # (the same names and defaults as the Windows app's talk_* settings)
 DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}], "language": "en", "engine": "",
-            "open_chat": True, "send": False, "close": False, "grace": 2, "always": False, "volume": "normal",
+            "open_chat": True, "send": False, "close": False, "toggle": False, "grace": 2, "always": False, "volume": "normal",
             "overlay": True, "wow_words": True, "custom_words": [], "mic": "",
             # (3.10, #cf-voice feedback: the same as the Windows app's talk_style / talk_digits /
             # talk_swaps / talk_translate / talk_wow_only)
@@ -160,6 +160,7 @@ class Service:
         self.cancel_until = 0
         self.waiting = core.WaitingLine()  # a line left in chat: a tap sends it, a hold deletes it
         self.tap_or_hold = core.TapOrHold()
+        self.latch = core.Latch()  # (3.20: listening since a press, until the next one)
         self.announce = None     # a language just picked: greet it once it's ready
         self.typer = queue.Queue()
         self.update = None       # {"latest": "3.11"} when GitHub has a newer version
@@ -450,10 +451,38 @@ class Service:
                 self.waiting.clear()  # (sent by hand)
             elif "B" in held and not held & {"L2", "R2"}:
                 self.throw_away(by_b=True)
+        elif self.latch.channel is not None:
+            # (3.20: press once to start, again to stop. Only once the first press is let go: L1 + R1
+            # goes down one by one)
+            if not self.latch_let_go:
+                self.latch_let_go = edges[self.talking[0]] == "up"
+            elif "down" in edges:
+                if self.latch.off() is not None:
+                    self.release()
+            elif "B" in held and not held & {"L2", "R2"} and not any("B" in c.buttons for c in self.combos):
+                self.cancel_listening()
         elif edges[self.talking[0]] == "up":
             self.release()
 
     b_letters = 0
+    latch_let_go = False
+
+    def cancel_listening(self, close=False):
+        """(3.20) Listening since one press: stopped, and nothing is typed. B closes chat in WoW by itself;
+        close=True does it here."""
+        if self.latch.off() is None:
+            return
+        self.talking = None
+        self.voice.cancel()
+        if close and self.cfg["open_chat"]:
+            import deck_inject
+            if deck_inject.wow_in_front():
+                self.do(("chat", ("close",)))
+        self.show("(cancelled)")
+        self.set_state("ready", "Cancelled")
+
+    def forgotten(self):
+        self.cancel_listening(close=True)
 
     def throw_away(self, by_b=False):
         """(3.13) The line in chat, waiting or about to be sent: deleted, and chat closes. After B only once
@@ -497,7 +526,12 @@ class Service:
             if cfg["open_chat"]:
                 self.do(("chat", ("open",)))
             self.cf_voice.beep("start", cfg["volume"])
-            self.set_state("listening", core.CHANNEL_LABEL.get(channel, channel))
+            says = core.CHANNEL_LABEL.get(channel, channel)
+            if cfg.get("toggle"):
+                self.latch_let_go = False
+                self.latch.on(channel, self.forgotten)
+                says += ". Press again when you're done"
+            self.set_state("listening", says)
         else:
             self.set_state("error", "The microphone didn't start")
 

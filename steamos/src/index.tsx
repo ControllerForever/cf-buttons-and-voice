@@ -20,6 +20,7 @@ type Config = {
   open_chat: boolean;
   send: boolean;
   close: boolean;
+  toggle: boolean;
   grace: number;
   always: boolean;
   volume: string;
@@ -306,7 +307,11 @@ function Content() {
         <PanelSectionRow>
           <ToggleField
             label="Voice chat"
-            description="Hold your talk button, speak, let go - the words go into WoW chat."
+            description={
+              cfg.toggle
+                ? "Press your talk button, speak, press it again - the words go into WoW chat."
+                : "Hold your talk button, speak, let go - the words go into WoW chat."
+            }
             checked={!!cfg.enabled}
             onChange={(v) => change("enabled", v)}
           />
@@ -399,6 +404,14 @@ function Content() {
           >
             + Add talk button
           </ButtonItem>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Press once to start, again to stop"
+            description="No holding while you speak. B cancels."
+            checked={!!cfg.toggle}
+            onChange={(v) => change("toggle", v)}
+          />
         </PanelSectionRow>
       </PanelSection>
 

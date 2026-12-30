@@ -564,6 +564,11 @@ class PressAgainToSend(unittest.TestCase):
             def stop(self, done):
                 done(words.pop(0))
 
+            cancels = 0
+
+            def cancel(self):
+                self.cancels += 1
+
         config = dict({"talk_open_chat": True, "talk_send": False, "talk_volume": "off"}, **settings)
         p = app.Pads(config, lambda key, arg: sent.append(key))
         p.voice = Voice()
@@ -585,6 +590,46 @@ class PressAgainToSend(unittest.TestCase):
         self.assertEqual(p.voice.starts, 1, "the mic stays off for that press")
         self.tap(p, c)
         self.assertEqual(sent[3:], ["ENTER", "TYPE"], "the third press talks again")
+
+    def test_press_once_to_start_again_to_stop(self):
+        p, c, sent = self.pads(["hello", "again"], talk_toggle=True)
+        self.tap(p, c)
+        self.assertEqual((sent, p.voice.starts), ([], 1), "let go: still listening")
+        self.tap(p, c)
+        self.assertEqual(sent, ["ENTER", "TYPE"], "the second press types it")
+        self.tap(p, c)
+        self.assertEqual((sent[2:], p.voice.starts), (["ENTER"], 1), "a tap still sends the waiting line")
+        p.talk(c, True, "party")
+        p.talk(c, False, "party")
+        said = []
+        p.type_line = lambda config, line, enter: said.append(line)
+        p.talk(c, True, "raid")
+        self.assertEqual([line.lower() for line in said], ["/p again"], "the first press's channel")
+
+    def test_press_once_sent_at_once_then_again(self):
+        p, c, sent = self.pads(["hello", "again"], talk_toggle=True, talk_send=True, talk_grace=0)
+        for _ in range(4):
+            self.tap(p, c)
+        self.assertEqual((sent, p.voice.starts), (["ENTER", "TYPE"] * 2, 2))
+
+    def test_press_once_cancelled(self):
+        for how in ("b", "forgotten", "escape"):
+            p, c, sent = self.pads(["hello"], talk_toggle=True)
+            p.latch.LIMIT = 0.05 if how == "forgotten" else 60
+            self.tap(p, c)
+            if how == "b":
+                p.press({"guid": "g", "name": "pad", "by_index": {0: "b"}}, 0, True)
+            elif how == "forgotten":
+                time.sleep(0.3)
+            else:
+                state = {0x0D: 0, 0x1B: 1}
+                user32 = type("U", (), {"GetAsyncKeyState": lambda self, vk: state[vk]})()
+                p.watch_chat_keys(user32)
+                self.assertEqual(p.voice.cancels, 0, "an Escape from before doesn't count")
+                p.watch_chat_keys(user32)
+            self.assertEqual((p.voice.cancels, sent, p.latch.channel), (1, [], None), how)
+            self.tap(p, c)
+            self.assertEqual(p.voice.starts, 2, "the next press starts again")
 
     def test_nothing_heard_still_closes(self):
         p, c, sent = self.pads([""])

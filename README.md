@@ -18,7 +18,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 1. Open `CFButtonsAndVoice.exe`. Keep it open while you play (minimised is fine).
 2. **+ Add Talk Button**, then press the button you want to talk with and pick where it speaks to (see below).
 3. Pick your **Microphone** and an **Engine** (see below). Press **Test** to check the mic.
-4. In WoW: hold the talk button, speak, let go.
+4. In WoW: hold the talk button, speak, let go. Rather not hold it? Turn on Voice > Listening > **Press once to start, again to stop**.
 
 ## Best settings with Controller Forever
 
@@ -42,6 +42,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 - **Send it when I let go** - on for quick chat; off if you like to check the line first: press your talk button again (or Enter) to send it.
 - **Close chat after sending** - off. For chat styles that stay open after a line is sent. From 3.15 it never opens the game menu.
 - **Closing chat** (3.15) - WoW can't tell the app whether chat is open, so the app uses WoW's own "/" key (Open Chat Slash) and takes the / away again: chat is then open for sure, and one Escape closes it. No plain / key on your keyboard, or no key set for it in WoW? Then chat opens when you let go instead of when you press.
+- **Press once to start, again to stop** (3.20) - off: hold the button while you speak. On: press it, speak, press it again; the second press counts as letting go. B or Escape cancels, and after a minute without a second press nothing is typed.
 - **Always listening** - on with a wired or USB headset (catches your first word); off with Bluetooth.
 - **Show the words on screen** - shows what it heard, at the top, middle or bottom, or anywhere you drag it with **Move it** (WoW must be windowed or borderless).
 - **WoW words** - on. Add your characters, guild and friends under **My words**.

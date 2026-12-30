@@ -737,6 +737,14 @@ class Voice:
             if self.held and self.remote:
                 self.held, self.ending, self.chunks = False, None, []
 
+    def cancel(self):
+        """(3.20) Stop listening on this device's own microphone and forget what was said."""
+        with self.lock:
+            if self.held and not self.remote and not self.ending:
+                self.held, self.chunks = False, []
+                if not self.always:
+                    self._close()
+
     def stop(self, type_text):
         """Stops keeping audio (closes the mic unless always listening); turns
         what was said into text on a worker thread and hands it to
