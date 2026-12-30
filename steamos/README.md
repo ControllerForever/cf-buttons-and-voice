@@ -30,7 +30,7 @@ It's a [Decky Loader](https://decky.xyz) plugin and the Steam Deck twin of the W
 - **Writing:** Text style (Normal / No full stops / Casual = lowercase, no punctuation), Numbers as digits ("pull in 10"), Spoken punctuation (say "question mark"), Word swaps (`them = dem, you = ya`).
 - **Voice commands** (from 3.14, English): said by themselves they are done instead of typed: "invite", "trade", "duel" (your target), "skull" or any other mark, "ready check", "roll", "wave", "bags", "map", "spellbook", "close all"... "Say invite" types the word. My commands takes your own (`mount up = /cast Pinto`). **Send commands right away** (3.15, off): commands don't wait for your tap. Windows open with the key you have for them in WoW.
 - **Listening:** Always listening (wired / USB mic: catches the first word), Beep volume (Off / Quiet / Normal / Loud), Show the words on screen (a Steam notification with each line), Microphone, Test microphone.
-- **Phone** (3.17): your Android phone as a microphone and buttons. Phone > Connect a phone, point the camera at the code for the app, open it, and press Yes on both when the numbers match. More in the [main README](../README.md#your-phone).
+- **Phone:** your phone as a microphone and buttons. Android: **Connect an Android phone**, point the camera at the code for the app, open it, and press Yes on both when the numbers match. iPhone or iPad (3.19): **Connect an iPhone or iPad**, point the camera at the code and tap the link. More in the [main README](../README.md#your-phone).
 - **Words:** WoW words (zones, spells, LFG / OOM... spelt the game's way) and Your own words (characters, guild, friends).
 
 WoW must be in front (the game window has focus). Text goes in with a paste (Ctrl+V), so any keyboard layout works.

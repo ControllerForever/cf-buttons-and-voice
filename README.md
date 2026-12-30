@@ -68,7 +68,9 @@ On our WoW test set (281 spoken lines, six voices and accents): Fast WoW 7.7% wo
 
 ## Your phone
 
-An Android phone (Android 8 or newer) as a microphone and a set of buttons for WoW: talk into it, type on it, or tap Invite, Ready Check, Skull, Bags and the rest. Good on a couch, on a tablet, or when you stream WoW.
+Your phone as a microphone and a set of buttons for WoW: talk into it, type on it, or tap Invite, Ready Check, Skull, Bags and the rest. Good on a couch, on a tablet, or when you stream WoW.
+
+For an Android phone (Android 8 or newer):
 
 1. On the PC: **Phone > Connect a phone**. Point the phone's camera at the code to get the app (`CF-Voice-Phone.apk`, also on the [Releases](https://github.com/ControllerForever/cf-buttons-and-voice/releases/latest) page). It isn't in the Play Store, so Android asks if your browser may install apps.
 2. Open **CF Voice** on the phone. On the same Wi-Fi your PC finds it by itself.
