@@ -117,6 +117,9 @@ class Link(private val store: Store, private val phoneName: String, private val 
         listening = 0
     }
 
+    /** One PC connection at a time gets to show its digits. */
+    @Synchronized private fun claim(s: Session): Boolean { if (asking != null) return false; asking = s; return true }
+
     private fun pause() { if (running) Thread.sleep(500) }
 
     private inner class Session(private val raw: Socket) {
@@ -162,8 +165,8 @@ class Link(private val store: Store, private val phoneName: String, private val 
                 if (known != null) {
                     send(me + mapOf("t" to "auth", "secret" to known.secret)); pc = known.copy(name = name)
                 } else {
-                    if (!pairing || hi["pair"] != true || asking != null) return
-                    asking = this; told = true
+                    if (!pairing || hi["pair"] != true || !claim(this)) return
+                    told = true
                     pc = pair(me, print, id, name) ?: return
                     asking = null; told = false; says.compare(null, name)
                 }
@@ -224,6 +227,14 @@ class Link(private val store: Store, private val phoneName: String, private val 
     }
 
     companion object {
+        private val HOME = listOf("wlan", "swlan", "ap", "eth", "usb", "rndis")
+        private val MOBILE = listOf("rmnet", "ccmni", "clat", "wwan", "pdp")
+        /** Of (network's name, address): the ones a PC can reach, Wi-Fi first. Mobile data also hides behind names like
+         *  v4-rmnet_data1, with 192.0.0.x as its address. */
+        fun reachable(all: List<Pair<String, String>>): List<String> = all
+            .filter { (name, ip) -> MOBILE.none { it in name } && listOf("127.", "169.254.", "192.0.0.").none { ip.startsWith(it) } }
+            .sortedBy { (name, _) -> if (HOME.any { name.startsWith(it) }) 0 else 1 }.map { it.second }.distinct()
+
         fun sha(vararg parts: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").run { parts.forEach(::update); digest() }
         fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
         fun unhex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }

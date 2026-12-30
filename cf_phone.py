@@ -20,6 +20,8 @@ import hashlib
 import hmac
 import json
 import os
+import queue
+import re
 import secrets
 import select
 import socket
@@ -273,7 +275,9 @@ class Link:
         self.lock = threading.RLock()
         self.sessions = {}         # phone id -> Session, the ones that are in
         self.calling = set()       # addresses being tried right now
+        self.said = None           # how a typed address is doing, for the screen
         self.pair_until = 0
+        self.greeting = None       # the Session that is on its way to that: one at a time, see greet()
         self.asking = None         # the Session whose digits are on the screen
         self.pair_end = None       # how the last "Connect a phone" ended: "done" / "no" / None
         self.stopping = False
@@ -338,12 +342,13 @@ class Link:
         with self.lock:
             a = self.asking
             return {"on": time.time() < self.pair_until or a is not None, "digits": a.digits if a else None,
-                    "name": a.name if a else None, "end": self.pair_end}
+                    "name": a.name if a else None, "end": self.pair_end, "said": self.said}
 
     def pair(self, on=True):
         with self.lock:
             asking, self.asking = self.asking, None
             self.pair_until = time.time() + PAIR_FOR if on else 0
+            self.said = None
             if on:
                 self.pair_end = None
         if asking:
@@ -369,22 +374,58 @@ class Link:
         self.host.changed()
 
     def call(self, address):
-        """A typed address (another network, Tailscale...): tried a few times. Returns None, or what's wrong with it."""
-        host, _, port = address.strip().partition(":")
-        try:
-            socket.inet_aton(host)
-            if host.count(".") != 3:
-                raise OSError
-            port = int(port or self.port)
-        except (OSError, ValueError):
-            return "Type it as the phone shows it, like 192.168.1.20"
+        """A typed address (another network, Tailscale...), or several: tried a few times. Returns None, or what's wrong
+        with it. How it goes from there is in pairing()["said"]."""
+        places = []
+        for one in re.split(r"[\s,;]+", address.strip()):
+            host, _, port = one.partition(":")
+            try:
+                socket.inet_aton(host)
+                port = int(port or self.port)
+                if host.count(".") != 3 or not 0 < port < 65536:
+                    raise ValueError
+            except (OSError, ValueError):
+                return "Type it as the phone shows it, like 192.168.1.20"
+            places.append((host, port))
+        # (the phone app up to 3.18 also showed the stand-in address of its mobile data, 192.0.0.x: never reachable)
+        real = [p for p in places if not p[0].startswith("192.0.0.")]
+        if not real:
+            return "That one is your phone's mobile data. Type the other address it shows, like 192.168.1.20"
+        shown = " and ".join(h for h, _ in real)
+        calling = "Calling %s..." % shown
+        with self.lock:
+            self.said = calling
+            if self.pair_until > time.time():  # (don't run out in the middle of it)
+                self.pair_until = max(self.pair_until, time.time() + 60)
+
         def work():
-            for _ in range(6):
+            ends = []
+            for _ in range(3):
                 with self.lock:
-                    if self.stopping or self.asking or any(s.at == (host, port) for s in self.sessions.values() if not s.closed):
+                    if (self.stopping or self.asking or self.said is not calling
+                            or any(s.at in real for s in self.sessions.values() if not s.closed)):
                         return
-                self._try(host, port, wait=5)
+                came = queue.Queue()
+                asked = sum(self._try(h, p, wait=5, tell=came.put) for h, p in real)
+                for _ in range(asked):
+                    try:
+                        ends.append(came.get(timeout=12))
+                    except queue.Empty:
+                        pass
+                if "in" in ends:
+                    break
                 time.sleep(1)
+            with self.lock:
+                if self.said is not calling:  # (another one was typed since)
+                    return
+                if "in" in ends:
+                    self.said = None
+                elif "odd" in ends:
+                    self.said = "Your phone answered, but it isn't waiting for this. Leave CF Voice open on Looking for your PC and try again."
+                elif "shut" in ends:
+                    self.said = "%s is there, but CF Voice isn't open on it. Open it on your phone and try again." % shown
+                else:
+                    self.said = "Nothing answered at %s. Same Wi-Fi, not the guest one? VPN off on both? CF Voice open on your phone?" % shown
 
         threading.Thread(target=work, daemon=True).start()
         return None
@@ -462,10 +503,11 @@ class Link:
         for s, _ in callers:
             s.close()
 
-    def _try(self, ip, port, wait=1.5):
+    def _try(self, ip, port, wait=1.5, tell=lambda how: None):
+        """True when it's being tried. tell() hears how it went: "in", "odd" (not what we expect), "shut" or "nobody"."""
         with self.lock:
             if (ip, port) in self.calling or any(s.at == (ip, port) for s in self.sessions.values() if not s.closed):
-                return
+                return False
             self.calling.add((ip, port))
 
         def work():
@@ -474,16 +516,19 @@ class Link:
                 sock = socket.create_connection((ip, port), wait)
                 session = Session(self, sock, (ip, port))
                 session.greet()
-            except (OSError, ValueError, KeyError, ssl.SSLError):
+            except (OSError, ValueError, KeyError, ssl.SSLError) as err:
                 if session:
                     session.close("no")
+                tell("odd" if session else "shut" if isinstance(err, ConnectionRefusedError) else "nobody")
                 return
             finally:
                 with self.lock:
                     self.calling.discard((ip, port))
+            tell("in")
             session.run()
 
         threading.Thread(target=work, daemon=True).start()
+        return True
 
     def push(self, message=None):
         """The game or the settings changed: every phone gets it."""
@@ -543,7 +588,19 @@ class Session:
         """Who is it? Returns once the phone is in, or its digits are on the screen."""
         link = self.link
         with link.lock:
-            pairing = time.time() < link.pair_until and link.asking is None
+            # (a phone reached over two networks at once: both used to start, and the two screens showed different digits)
+            pairing = time.time() < link.pair_until and link.asking is None and link.greeting is None
+            if pairing:
+                link.greeting = self
+        try:
+            self._greet(pairing)
+        finally:
+            with link.lock:
+                if link.greeting is self:
+                    link.greeting = None
+
+    def _greet(self, pairing):
+        link = self.link
         self._say({"t": "hi", "v": PROTOCOL, "pc": link.data["id"], "name": link.name, "pair": pairing})
         got = self._hear()
         self.id, self.name = str(got["phone"])[:64], clean_line(got.get("name"))[:40] or "Phone"

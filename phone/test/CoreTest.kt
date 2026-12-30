@@ -5,6 +5,7 @@ fun main(args: Array<String>) {
     val tricky = mapOf("a" to "\"\\\n\u2028 \uD83D\uDE00 \u00e9", "b" to listOf(1, 2.5, true, null, emptyMap<String, Any>()), "c" to emptyList<Any>())
     check(Json.write(Json.read(Json.write(tricky))) == Json.write(tricky))
     for (bad in listOf("", "{", "[1,]", "{\"a\"}", "nul", "\"\\x\"", "1 2", "[".repeat(100))) check(runCatching { Json.read(bad) }.isFailure) { bad }
+    check(Link.reachable(listOf("v4-rmnet_data1" to "192.0.0.4", "tun0" to "100.80.1.2", "wlan0" to "192.168.1.20", "rmnet_data0" to "10.4.4.4")) == listOf("192.168.1.20", "100.80.1.2"))
     if (args.isEmpty()) { println("JSON ok"); return }
 
     val kept = HashMap<String, String?>()

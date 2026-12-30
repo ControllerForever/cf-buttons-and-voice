@@ -1813,17 +1813,24 @@ def main_window():
             card_ = group(body, "Looking for your phone...")
             f_, right_ = cf_ui.row(card_, C, "Doesn't show up?", "The phone shows its address under Can't find your PC. This also works over Tailscale")
             at = tk.Entry(right_, bg=C["pan2"], fg=C["ink"], insertbackground=C["ink"], relief="flat", width=18, font=("Segoe UI", 10))
-            say_ = label(card_, "", fg=C["gold"], font=("Segoe UI", 9))
+            say_ = label(card_, "", fg=C["gold"], font=("Segoe UI", 9), wraplength=int(600 * S))
+            shown["said"] = None
 
             def go(_=None):
                 bad = link.call(at.get())
-                say_.configure(text=bad or "Calling %s..." % at.get().strip())
-                say_.pack(anchor="w", padx=14, pady=(0, 8))
+                say(bad or link.pairing()["said"] or "")
+
+            def say(text):
+                if text and text != say_.cget("text"):
+                    say_.configure(text=text)
+                    say_.pack(anchor="w", padx=14, pady=(0, 8))
+                    done()
 
             ttk.Button(right_, text="Try", style="Ghost.TButton", command=go).pack(side="right", padx=(8, 0))
             at.pack(side="right", ipady=4)
             label(right_, "Address on your phone", fg=C["dim"], font=("Segoe UI", 9)).pack(side="right", padx=(0, 8))
             at.bind("<Return>", go)
+            shown["say"] = say
 
         def number(now):
             fresh()
@@ -1845,7 +1852,9 @@ def main_window():
             label(body, "\uE73E" if good else "\uE711", fg=C["grn"] if good else C["gold"], font=("Segoe MDL2 Assets", 40)).pack(pady=(int(44 * S), 12))
             label(body, "Connected" if good else "Not connected", font=("Segoe UI Semibold", 17)).pack()
             label(body, "Hold the big button on your phone and speak." if good else
-                  "It was turned away, or nothing showed up in time. Nothing was saved.", fg=C["mut"], font=("Segoe UI", 11)).pack(pady=(4, 18))
+                  "It was turned down. Nothing was saved." if link.pairing()["end"] == "no" else
+                  "No phone answered. Is it on the same Wi-Fi (not the guest one), with CF Voice open on it and no VPN on?",
+                  fg=C["mut"], font=("Segoe UI", 11), wraplength=int(620 * S)).pack(pady=(4, 18))
             f_ = tk.Frame(body, bg=C["bg"])
             f_.pack()
             if not good:
@@ -1861,6 +1870,9 @@ def main_window():
                 shown["what"] = want
                 {"done": lambda: finished(True), "look": looking, "no": lambda: finished(False)}.get(want, lambda: number(now))()
                 done()
+            if want == "look" and now["said"] != shown["said"]:  # (how the typed address is doing)
+                shown["said"] = now["said"]
+                shown["say"](now["said"])
 
         phone_sheet["tick"] = look
         sh.bind("<Destroy>", lambda e: e.widget is sh and (phone_sheet.update(tick=None), link.pair(False), phone_paint()))

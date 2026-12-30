@@ -62,7 +62,7 @@ type Status = {
 };
 type Phone = {
   phones: { id: string; name: string; on: boolean }[];
-  pairing: { on: boolean; digits: string | null; name: string | null; end: string | null };
+  pairing: { on: boolean; digits: string | null; name: string | null; end: string | null; said?: string | null };
   qr: string[] | null;
 };
 type Reply<T> = { result?: T; error?: string };
@@ -172,11 +172,11 @@ function PhoneSection({ phone }: { phone: Phone }) {
         <PanelSectionRow>
           <TextField
             label="Doesn't show up?"
-            description={wrong || "The address your phone shows"}
+            description={wrong || now.said || "The address your phone shows"}
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             onBlur={async () => {
-              if (address.trim()) setWrong((await phoneDo("call", address)).result || "Calling...");
+              if (address.trim()) setWrong((await phoneDo("call", address)).result || "");
             }}
           />
         </PanelSectionRow>

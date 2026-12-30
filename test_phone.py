@@ -159,7 +159,7 @@ class Phone317(unittest.TestCase):
         state = self.connect()
         self.assertEqual((state["pc"], state["wow"], state["engine"]), ("My PC", "front", "ready"))
         self.assertEqual(self.link.phones(), [{"id": "phone1", "name": "Pixel", "on": True}])
-        self.assertEqual(self.link.pairing(), {"on": False, "digits": None, "name": None, "end": "done"})
+        self.assertEqual(self.link.pairing(), {"on": False, "digits": None, "name": None, "end": "done", "said": None})
         self.assertEqual(state["buttons"][0]["items"][0]["id"], "own:mount up")
         p = self.phone
         # a line, a button, an own command, a window
@@ -296,6 +296,35 @@ class Phone317(unittest.TestCase):
     def test_address(self):
         for bad in ("", "abc", "1.2.3", "1.2.3.4:x"):
             self.assertIn("192.168", self.link.call(bad))
+        self.assertIn("mobile data", self.link.call("192.0.0.4"))
+        self.assertIsNone(self.link.pairing()["said"])
+
+    def test_one_at_a_time_gets_to_the_digits(self):
+        self.link.pair()
+        said = []
+        a, b = (cf_phone.Session.__new__(cf_phone.Session) for _ in range(2))
+        for s in (a, b):
+            s.link = self.link
+        b._greet = said.append
+        a._greet = lambda pairing: (said.append(pairing), b.greet())
+        a.greet()
+        self.assertEqual(said, [True, False])
+        b.greet()
+        self.assertEqual(said, [True, False, True])
+
+    def test_a_typed_address_says_how_it_went(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()  # (nobody listens there now)
+        self.link.pair()
+        self.assertIsNone(self.link.call("192.0.0.4 127.0.0.1:%d" % port))  # (both lines at once is fine)
+        self.assertEqual(self.link.pairing()["said"], "Calling 127.0.0.1...")
+        until(lambda: "Calling" not in (self.link.pairing()["said"] or ""), 25)
+        said = self.link.pairing()["said"]
+        self.assertTrue("isn't open on it" in said or "Nothing answered" in said, said)
+        self.link.pair()
+        self.assertIsNone(self.link.pairing()["said"])
 
 
 class PhoneIsTheMicrophone317(unittest.TestCase):

@@ -284,11 +284,12 @@ class Main : Activity(), Link.Listener {
             row(text("", 22f).at(30, WRAP), text("On a Steam Deck: open CF Voice in Decky and press Connect a phone there.", 14f, C.MUT).at(0, WRAP, 1f)).at(FILL, WRAP, 0f, 0, 16)) {
             background = shape(C.PAN, 20, C.LINE); setPadding(dp(18), dp(18), dp(18), dp(18))
         }
+        val at = addresses()
         val more = if (!help) button("It doesn't find my PC", Kind.BARE) { help = true; draw() } else col(
             text("Check these", 16f, C.TEXT, MEDIUM),
             text("The phone and the PC are on the same Wi-Fi or home network. Guest Wi-Fi often keeps devices apart.", 14f, C.MUT).at(FILL, WRAP, 0f, 0, 6),
-            text("Still nothing? Type this address on your PC, next to Doesn't show up:", 14f, C.MUT).at(FILL, WRAP, 0f, 0, 12),
-            text(addresses().joinToString("\n").ifEmpty { "No network. Turn on Wi-Fi first." }, 20f, C.GOLD, MEDIUM).apply { setTextIsSelectable(true) }.at(FILL, WRAP, 0f, 0, 6)) {
+            text(if (at.size > 1) "Still nothing? Type one of these on your PC, next to Doesn't show up. Try the top one first:" else "Still nothing? Type this address on your PC, next to Doesn't show up:", 14f, C.MUT).at(FILL, WRAP, 0f, 0, 12),
+            text(at.joinToString("\n").ifEmpty { "No network. Turn on Wi-Fi first." }, 20f, C.GOLD, MEDIUM).apply { setTextIsSelectable(true) }.at(FILL, WRAP, 0f, 0, 6)) {
             background = shape(C.PAN, 20, C.LINE); setPadding(dp(18), dp(16), dp(18), dp(16))
         }
         val title = text("Looking for your PC", 22f, C.TEXT, MEDIUM, true)
@@ -315,8 +316,8 @@ class Main : Activity(), Link.Listener {
     }
 
     fun addresses(): List<String> = runCatching {
-        java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.name.startsWith("rmnet") && !it.name.startsWith("ccmni") }
-            .flatMap { it.inetAddresses.toList() }.filterIsInstance<java.net.Inet4Address>().mapNotNull { it.hostAddress }
+        Link.reachable(java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+            .flatMap { n -> n.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>().mapNotNull { a -> a.hostAddress?.let { n.name to it } } })
             .map { if (link.listening == 0 || link.listening == 47510) it else "$it:${link.listening}" }
     }.getOrDefault(emptyList())
 }

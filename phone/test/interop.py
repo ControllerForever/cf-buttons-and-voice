@@ -63,8 +63,9 @@ with tempfile.TemporaryDirectory() as d:
         hear("connected", 20)
         print("back by itself after %.1f s" % (time.time() - t))
         link.forget(link.phones()[0]["id"])
-        assert "again" in hear("trouble")
-        hear("lost")
+        told = [lines.get(timeout=12), lines.get(timeout=12)]  # (in either order)
+        while not (any(l.startswith("lost") for l in told) and any(l.startswith("trouble") and "again" in l for l in told)):
+            told.append(lines.get(timeout=12))
         # another PC with the same name and id, but its own key: not let in
         say("pairing", 0)
         time.sleep(0.3)
