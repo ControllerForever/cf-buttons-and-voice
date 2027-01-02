@@ -879,6 +879,17 @@ class ChatAlwaysCloses315(unittest.TestCase):
                     time.sleep(0.6 if grace else 0)
                     self.assertEqual((wow.open, wow.menu, len(wow.said)), (False, False, 1))
 
+    def test_close_without_a_slash_key(self):
+        """(3.21) On to start: a keyboard without a plain / never gets the game menu from it."""
+        for own in (False, True):
+            for style in ("classic", "im"):
+                with self.subTest(own=own, style=style):
+                    wow, p, cfg = self.play(style, False, ["hello"], slash=False, talk_send=True, talk_close=True, talk_close_own=own, talk_grace=0)
+                    self.tap(p, cfg)
+                    self.assertEqual(len(wow.said), 1)
+                    self.assertEqual(wow.menu, own and style == "classic")
+                    self.assertEqual(wow.open, style == "im" and not own)
+
     def test_windows(self):
         for style, opened in self.every():
             with self.subTest(style=style, opened=opened):

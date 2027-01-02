@@ -40,7 +40,7 @@ A free Windows companion app for **Controller Forever** (the World of Warcraft: 
 **Switches**
 - **Open chat when I press it** - on.
 - **Send it when I let go** - on for quick chat; off if you like to check the line first: press your talk button again (or Enter) to send it.
-- **Close chat after sending** - off. For chat styles that stay open after a line is sent. From 3.15 it never opens the game menu.
+- **Close chat after sending** - on (from 3.21; it was off before). WoW can leave chat open after a line, and while it's open your camera stick does nothing. It uses WoW's "/" key, see below. No plain / key? Then it does nothing until you switch it off and on again yourself; it then presses Escape, which opens the game menu if your chat closes by itself.
 - **Closing chat** (3.15) - WoW can't tell the app whether chat is open, so the app uses WoW's own "/" key (Open Chat Slash) and takes the / away again: chat is then open for sure, and one Escape closes it. No plain / key on your keyboard, or no key set for it in WoW? Then chat opens when you let go instead of when you press.
 - **Press once to start, again to stop** (3.20) - off: hold the button while you speak. On: press it, speak, press it again; the second press counts as letting go. B or Escape cancels, and after a minute without a second press nothing is typed.
 - **Always listening** - on with a wired or USB headset (catches your first word); off with Bluetooth.

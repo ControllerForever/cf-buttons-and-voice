@@ -28,7 +28,7 @@ import cf_backbuttons_core as core  # noqa: E402
 GRACES = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5]
 # (the same names and defaults as the Windows app's talk_* settings)
 DEFAULTS = {"enabled": True, "buttons": [{"combo": ["L4"], "channel": "group"}], "language": "en", "engine": "",
-            "open_chat": True, "send": False, "close": False, "toggle": False, "grace": 2, "always": False, "volume": "normal",
+            "open_chat": True, "send": False, "close": True, "close_own": False, "toggle": False, "grace": 2, "always": False, "volume": "normal",
             "overlay": True, "wow_words": True, "custom_words": [], "mic": "",
             # (3.10, #cf-voice feedback: the same as the Windows app's talk_style / talk_digits /
             # talk_swaps / talk_translate / talk_wow_only)
@@ -59,6 +59,8 @@ def migrate(data):
     if "buttons" not in out and out.get("combo"):
         out["buttons"] = [{"combo": list(out["combo"]), "channel": out.get("channel", "group")}]
     out["volume"] = core.clean_volume(out.get("volume"), out.get("sounds"))  # (3.12.4: was sounds on / off)
+    if "close_own" not in out:  # (3.21: closing chat after a line is on to start, once for older settings too)
+        out["close_own"], out["close"] = out.get("close") is True, True
     return out
 
 
@@ -99,7 +101,7 @@ class PhoneHost:
         if svc.pending is not None or svc.waiting.waiting():
             svc.throw_away()  # (a line still in chat would go out in front of this one)
         jobs = [("chat", ("open",)), ("chat", ("words",)), ("sleep", 0.1), ("paste", text), ("keys", ("enter",))]
-        if svc.cfg["close"] or svc.slash_works():  # (3.18: WoW's "IM" chat stayed open, the Bags key was typed into it)
+        if svc.cfg.get("close_own") or svc.slash_works():  # (3.18: WoW's "IM" chat stayed open, the Bags key was typed into it)
             jobs += [("sleep", 0.12), ("chat", ("close",))]
         return self._typed(*jobs)
 
@@ -373,8 +375,13 @@ class Service:
 
     def chat(self, what, letters=0):
         """(on the typing thread) "open"; "words": something gets typed now; "close": closed for sure and
-        never the game menu, with that many letters deleted first."""
+        never the game menu, with that many letters deleted first; "sent": a line went out, Close chat after sending
+        is on. (3.21) On to start, so without a "/" key or outside WoW only for who switched it on."""
         import deck_inject
+        if what == "sent":
+            if not (self.cfg.get("close_own") or (deck_inject.wow_in_front() and self.slash_works())):
+                return
+            what = "close"
         if what == "words":
             if self.late:
                 self.late = False
@@ -541,7 +548,7 @@ class Service:
         if self.tap_or_hold.up() and self.waiting.take():
             self.do(("keys", ("enter",)))
             if self.cfg["close"]:
-                self.do(("sleep", 0.12), ("chat", ("close",)))
+                self.do(("sleep", 0.12), ("chat", ("sent",)))
             self.cf_voice.beep("done", self.cfg["volume"])
             self.show("(sent)")
         if not started or time.time() < self.cancel_until:
@@ -593,7 +600,7 @@ class Service:
                     self.pending = None
                     self.do(("keys", ("enter",)))
                     if cfg["close"]:
-                        self.do(("sleep", 0.12), ("chat", ("close",)))
+                        self.do(("sleep", 0.12), ("chat", ("sent",)))
                     self.cf_voice.beep("done", cfg["volume"])
                     self.show(line)
 
@@ -606,7 +613,7 @@ class Service:
                 if send_it:
                     self.do(("keys", ("enter",)))
                     if cfg["close"]:
-                        self.do(("sleep", 0.12), ("chat", ("close",)))
+                        self.do(("sleep", 0.12), ("chat", ("sent",)))
                 waits = cfg["open_chat"] and not send_it
                 if waits:
                     self.waiting.put(line)
@@ -631,7 +638,7 @@ class Service:
         if line:  # (Controller Forever's own window: its command, sent at once)
             self.do(("chat", ("words",)), ("sleep", 0.1), ("paste", line), ("keys", ("enter",)))
             if cfg["close"]:
-                self.do(("sleep", 0.12), ("chat", ("close",)))
+                self.do(("sleep", 0.12), ("chat", ("sent",)))
             self.cf_voice.beep("done", cfg["volume"])
             self.show("(%s)" % name)
             self.set_state("ready", name)
@@ -730,6 +737,8 @@ class Service:
         if key not in DEFAULTS or key == "buttons":
             return False
         self.cfg[key] = value
+        if key == "close":
+            self.cfg["close_own"] = bool(value)
         v = self.voice
         if key == "language":
             if value not in core.LANGUAGE_NAME:

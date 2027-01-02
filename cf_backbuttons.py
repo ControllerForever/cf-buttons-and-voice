@@ -495,8 +495,9 @@ class Pads(threading.Thread):
         self.send("TYPE_LETTERS" if config.get("talk_letters") else "TYPE", (line, enter, False))
 
     def after_sending(self, config):
-        """Close chat after sending: safe with every chat style."""
-        if config.get("talk_close", False):
+        """Close chat after sending: safe with every chat style. (3.21) On to start, so without a "/" key (Escape
+        alone may open the game menu) or outside WoW only for who switched it on."""
+        if config.get("talk_close", False) and (config.get("talk_close_own") or (wow_in_front() and slash_works(config))):
             time.sleep(0.12)
             self.close_chat()
 
@@ -1419,7 +1420,7 @@ def main_window():
     # ---- options
     open_var = tk.BooleanVar(value=config.get("talk_open_chat", True))
     send_var = tk.BooleanVar(value=config.get("talk_send", False))
-    close_var = tk.BooleanVar(value=config.get("talk_close", False))
+    close_var = tk.BooleanVar(value=config.get("talk_close", True))
     always_var = tk.BooleanVar(value=config.get("talk_always", False))
     toggle_var = tk.BooleanVar(value=config.get("talk_toggle", False))
     overlay_var = tk.BooleanVar(value=config.get("talk_overlay", True))
@@ -1431,6 +1432,8 @@ def main_window():
     now_var = tk.BooleanVar(value=config.get("talk_send_commands", False))
 
     def options_changed(*_):
+        if bool(close_var.get()) != config.get("talk_close", True):
+            config["talk_close_own"] = bool(close_var.get())
         config["talk_open_chat"], config["talk_send"], config["talk_close"] = bool(open_var.get()), bool(send_var.get()), bool(close_var.get())
         config["talk_wow_only"], config["talk_digits"] = bool(wowonly_var.get()), bool(digits_var.get())
         config["talk_marks"], config["talk_letters"] = bool(marks_var.get()), bool(letters_var.get())
@@ -1666,7 +1669,7 @@ def main_window():
     b = group(pc, "Sending")
     toggles(b, [("Open chat when I press", open_var, None),
                 ("Send when I let go", send_var, "Off: the line waits in chat. Tap your talk button to send it, hold it (or press B) to delete it"),
-                ("Close chat after sending", close_var, "For chat styles that stay open after a line"),
+                ("Close chat after sending", close_var, "WoW can leave chat open, and your camera stick does nothing until it closes"),
                 ("Only type into WoW", wowonly_var, "Discord, a browser or any other window gets nothing"),
                 ("Type the letters instead of pasting", letters_var, "For a PC you stream to this one (Moonlight). A little slower")])
     _, right = cf_ui.row(b, C, "Wait before sending", "Tap your talk button or press B in that time and the line is deleted")

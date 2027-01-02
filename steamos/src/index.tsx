@@ -439,7 +439,7 @@ function Content() {
               />
             </PanelSectionRow>
             <PanelSectionRow>
-              <ToggleField label="Close chat after sending" description="For chat styles that stay open after a line." checked={!!cfg.close} onChange={(v) => change("close", v)} />
+              <ToggleField label="Close chat after sending" description="WoW can leave chat open, and your camera stick does nothing until it closes." checked={!!cfg.close} onChange={(v) => change("close", v)} />
             </PanelSectionRow>
           </>
         ) : null}

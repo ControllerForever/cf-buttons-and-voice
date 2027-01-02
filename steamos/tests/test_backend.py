@@ -332,7 +332,7 @@ class Feedback310(unittest.TestCase):
 class PressAgainToSend(unittest.TestCase):
     def service(self, words):
         s = svc.Service.__new__(svc.Service)
-        s.cfg = dict(svc.DEFAULTS, enabled=True, buttons=[{"combo": ["L4"]}], volume="off", wow_only=False)
+        s.cfg = dict(svc.DEFAULTS, enabled=True, buttons=[{"combo": ["L4"]}], volume="off", wow_only=False, close=False)
         s.capture = s.talking = s.pending = None
         s.cf_voice = mock.Mock()
         s.cancel_until, s.waiting, s.tap_or_hold = 0, svc.core.WaitingLine(), svc.core.TapOrHold()
@@ -479,7 +479,7 @@ class VoiceCommands314(unittest.TestCase):
         import cf_commands
         old, cf_commands.addon_line = cf_commands.addon_line, lambda what, acc: "/cr spellbook" if what == cf_commands.CF_SPELLS else None
         try:
-            self.assertEqual(self.worker("Spellbook.")[-2:], [("paste", "/cr spellbook"), ("keys", ("enter",))])
+            self.assertEqual(self.worker("Spellbook.", close=False)[-2:], [("paste", "/cr spellbook"), ("keys", ("enter",))])
         finally:
             cf_commands.addon_line = old
         self.assertIn(("paste", "/cfchat Bags."), self.worker("Bags.", commands=False))
@@ -489,7 +489,7 @@ class VoiceCommands314(unittest.TestCase):
         """The keys the typing thread presses for chat (3.15)."""
         import deck_inject
         w, pressed = svc.Service.__new__(svc.Service), []
-        w.slash_works = lambda: slash
+        w.slash_works, w.cfg = lambda: slash, dict(svc.DEFAULTS)
         with mock.patch.object(deck_inject, "wow_in_front", lambda: front), mock.patch.object(deck_inject, "keys", lambda *a: pressed.extend(a)):
             for one in what:
                 w.chat(*one)
@@ -505,8 +505,20 @@ class VoiceCommands314(unittest.TestCase):
         self.assertEqual(self.chat(True, ("open",), front=False), ["enter"])
         self.assertEqual(self.chat(True, ("close", 9), front=False), [], "nothing deleted in another window")
 
+    def test_close_after_sending(self):
+        """(3.21) On to start, once for older settings too; no / key or another window: only who switched it on."""
+        for old, want in (({}, (True, False)), ({"close": False}, (True, False)), ({"close": True}, (True, True)),
+                          ({"close": False, "close_own": False}, (False, False))):
+            new = svc.migrate(old)
+            self.assertEqual((new["close"], new["close_own"]), want, old)
+        self.assertEqual(self.worker("Hello", send=True, grace=0)[-1], ("chat", ("sent",)))
+        self.assertNotIn(("chat", ("sent",)), self.worker("Hello", send=True, grace=0, close=False))
+        self.assertEqual(self.chat(True, ("sent",)), ["press:slash", "erase:1", "escape"])
+        self.assertEqual(self.chat(False, ("sent",)), [])
+        self.assertEqual(self.chat(True, ("sent",), front=False), [])
+
     def test_commands_right_away(self):
-        jobs = self.worker("Mark's goal.", send_commands=True)
+        jobs = self.worker("Mark's goal.", send_commands=True, close=False)
         self.assertEqual(jobs[-2:], [("paste", "/tm 8"), ("keys", ("enter",))])
         self.assertEqual(self.worker("hello", send_commands=True)[-1][0], "paste")
 

@@ -1,3 +1,4 @@
+import json
 import sys
 """Offline tests for CF Back Buttons (no controller, no keys sent)."""
 import os
@@ -216,7 +217,15 @@ class Core(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "c.json")
             c = core.load_config(path)
-            self.assertEqual(c["talk_close"], False, "close after sending: off to start")
+            self.assertEqual((c["talk_close"], c["talk_close_own"]), (True, False), "close after sending: on to start (3.21)")
+            for old, want in (({"talk_close": False}, (True, False)), ({"talk_close": True}, (True, True)),
+                              ({"talk_close": False, "talk_close_own": False}, (False, False)), ({"talk_close": True, "talk_close_own": False}, (True, False))):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(old, f)
+                back = core.load_config(path)
+                self.assertEqual((back["talk_close"], back["talk_close_own"]), want, "%s: on once, then the player's choice" % old)
+            os.remove(path)
+            c = core.load_config(path)
             self.assertEqual((c["talks"], c["talk_open_chat"], c["talk_send"], c["talk_model"]), ([], True, False, "tiny.en"),
                              "to start: no talk button, opens chat, doesn't send, fastest")
             self.assertEqual((c["talk_always"], c["talk_volume"], c["talk_overlay"]), (False, "normal", True), "not always listening; cues and words on")
