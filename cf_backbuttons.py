@@ -64,6 +64,8 @@ class Pads(threading.Thread):
         self.gyro_toggled = False
         import cf_hush
         self.hush = cf_hush.Hush(send)  # (3.13: mutes you in Discord while listening)
+        import cf_return
+        self.back_to_wow = cf_return.Return(lambda: self.mapper.config, lambda text: self.out.put(("overlay", text)))
 
     def run(self):
         import pygame
@@ -248,6 +250,7 @@ class Pads(threading.Thread):
         elif event.type == pygame.JOYDEVICEREMOVED:
             dev = self.devices.pop(event.instance_id, None)
             self.virtual_ids.discard(event.instance_id)
+            self.back_to_wow.push.gone(event.instance_id)
             core.note("controller gone: id %d%s" % (event.instance_id, (" (%s)" % dev["name"]) if dev else ""))
             if dev:
                 with self.lock:
@@ -264,6 +267,10 @@ class Pads(threading.Thread):
                 for name, idx in axes.items():
                     if idx == event.axis:
                         self.mirror.axis(name, event.value)
+            if not (self.asleep or self.learning or self.listening()):
+                for name, idx in axes.items():
+                    if idx == event.axis:
+                        self.back_to_wow.axis(event.instance_id, name, event.value)
             # (a trigger's axis sits at -1 released, +1 pressed)
             for name, flag in (("lefttrigger", "lt"), ("righttrigger", "rt")):
                 if event.axis == axes.get(name):
@@ -341,9 +348,26 @@ class Pads(threading.Thread):
             with self.lock:
                 key = self.mapper.button(dev["guid"], button, down, time.monotonic(), dev["name"])
             self.out.put(("held", dev["guid"], dev["name"], button, down))
+            if down and not self.listening() and self.plain(dev, button):
+                self.back_to_wow.wanted()
             if down:
                 kind, label = core.classify(button, dev["by_index"])
                 self.out.put(("press", dev["name"], label, key))
+
+    def listening(self):
+        return bool(getattr(self.voice, "held", False))
+
+    def plain(self, dev, button):
+        """A button this app has no job for (not a talk button, whatever trigger it goes with, a back button,
+        a chord or the gyro button), and not Guide, which opens Steam or the Game Bar."""
+        import cf_binds
+        c = self.mapper.config
+        gb = c.get("gyro_button") or {}
+        ours = cf_binds.match_entry(c.get("buttons", []), dev["guid"], dev["name"], button) or any(
+            button in ch.get("buttons", []) and (ch.get("guid") == dev["guid"] or ch.get("device") == dev["name"])
+            for ch in c.get("chords") or [])
+        ours = ours or any(t["guid"] == dev["guid"] and t["button"] == button for t in c.get("talks", []))
+        return not (ours or gb.get("button") == button or dev["by_index"].get(button) == "guide")
 
     def throw_away(self, by_b=False):
         """(3.13, weakdayz: B left the line in chat, and the next one was added to it) B with a line in
@@ -2664,6 +2688,19 @@ def main_window():
     cf_ui.toggle_row(b, C, art, "Start with Windows", autostart_var, app_changed, "Opens hidden in the tray when you sign in")
     cf_ui.toggle_row(b, C, art, "Close to the tray", traymode_var, app_changed,
                      "The X hides the window and it keeps working. Quit from the tray icon.")
+
+    import cf_return
+    _, right = cf_ui.row(b, C, "Controller brings WoW back", "Push a stick or press a button while another window is in "
+                         "front, and WoW comes back. Talk buttons and back buttons don't count, so you can still talk into Discord.")
+    return_box = ttk.Combobox(right, values=[t for _, t in cf_return.MODES], state="readonly", width=24)
+    return_box.set(dict(cf_return.MODES)[config.get("pad_to_wow", "off")])
+    return_box.pack(side="right")
+
+    def return_changed(*_):
+        config["pad_to_wow"] = {t: k for k, t in cf_return.MODES}[return_box.get()]
+        save()
+
+    return_box.bind("<<ComboboxSelected>>", return_changed)
 
     def check_now():
         status_var.set("Looking for a newer version...")

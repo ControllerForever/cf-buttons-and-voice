@@ -146,6 +146,7 @@ The game carries its own action bars between PCs, but everything Controller Fore
 The window has six pages on the left: **Voice**, **Chat**, **Back Buttons**, **Gyro Aim**, **Sync** and **App**. Hover a setting's name (or its ⓘ) for what it does.
 
 - **Open with WoW:** the app waits in the tray and sleeps (mic, buttons and virtual controller off) until WoW is running. It wakes up when the game opens (on the taskbar, minimised) and goes back to the tray when the game closes. Turning it on also turns on Start with Windows: the app has to be running to see WoW start.
+- **Controller brings WoW back** (Off to start): with Discord in front, push a stick or press a button and WoW comes to the front. Pick where from: Discord, Discord or a browser, or any window. A worn stick that leans by itself doesn't count, and neither do talk buttons and back buttons.
 - **Start with Windows:** the app opens hidden in the tray (icons by the clock) when you sign in.
 - **Close to the tray:** the window's X hides it and the app keeps working; click the tray icon to show it, right-click > Quit to close it.
 - The **battery** of a DualSense / DualShock 4 (and wireless Xbox pads) shows at the top; the app tells you once when it's low.

@@ -807,6 +807,8 @@ def load_config(path=None):
             "virtual_pad": data.get("virtual_pad") is True,
             "show_gyro": data.get("show_gyro") is True,
             "open_with_wow": data.get("open_with_wow") is True,
+            # a push on the controller brings WoW back to the front (cf_return)
+            "pad_to_wow": data.get("pad_to_wow") if data.get("pad_to_wow") in ("discord", "browser", "any") else "off",
             # (3.12) Sync my setup: the folder both devices share, and the WoW folder if it was picked by hand
             "sync_on": data.get("sync_on") is True,
             "sync_folder": data.get("sync_folder") if isinstance(data.get("sync_folder"), str) else None,
